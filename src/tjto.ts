@@ -23,6 +23,11 @@ const PAUSA_APOS_BLOQUEIO_MS = 10 * 60 * 1000;
 // O Claude desiste de uma ferramenta após 60 s; esperar o portal no máximo 20 s
 // deixa folga para a fila e para uma mensagem clara.
 const TEMPO_LIMITE_MS = 20_000;
+// Orçamento de consultas: no máximo 6 pedidos ao portal a cada 2 minutos. Nos
+// testes, o portal bloqueou depois de 4 a 7 consultas seguidas; passar do
+// orçamento devolve um aviso na hora, em vez de arriscar 10 minutos de bloqueio.
+const ORCAMENTO_PEDIDOS = 6;
+const JANELA_ORCAMENTO_MS = 2 * 60 * 1000;
 const VALIDADE_CACHE_MS = 10 * 60 * 1000;
 
 export type TipoDocumento = "acordaos" | "decisoes_monocraticas" | "sentencas";
@@ -233,7 +238,12 @@ export class ClienteTJTO {
   /** Ementas vindas da busca, para responder sem novo pedido se o portal bloquear. */
   private ementasDaBusca = new Map<string, Julgado>();
 
-  constructor(private readonly fetchFn: typeof fetch = fetch) {}
+  private pedidosRecentes: number[] = [];
+
+  constructor(
+    private readonly fetchFn: typeof fetch = fetch,
+    private readonly orcamento: number = ORCAMENTO_PEDIDOS,
+  ) {}
 
   /** Em bloqueio? Devolve a hora (HH:MM, horário de Brasília) em que pode tentar de novo. */
   bloqueioAte(): string | null {
@@ -257,6 +267,16 @@ export class ClienteTJTO {
 
   private async pedirAgora(caminho: string, init: RequestInit): Promise<string> {
     if (this.bloqueioAte()) throw this.erroBloqueio();
+    const agora = Date.now();
+    this.pedidosRecentes = this.pedidosRecentes.filter((t) => agora - t < JANELA_ORCAMENTO_MS);
+    if (this.pedidosRecentes.length >= this.orcamento) {
+      const segundos = Math.ceil((this.pedidosRecentes[0] + JANELA_ORCAMENTO_MS - agora) / 1000);
+      throw new ErroPortal(
+        `Para não acionar o bloqueio anti-robô do portal do TJTO, o conector limita as consultas a ${this.orcamento} a cada 2 minutos, e esse limite foi atingido. ` +
+          `Tente de novo em ${segundos} segundos. Enquanto isso, use os resultados que já vieram (a busca já traz ementa e citação montada).`,
+      );
+    }
+    this.pedidosRecentes.push(agora);
     const espera = this.ultimoPedido + INTERVALO_MINIMO_MS + Math.random() * VARIACAO_MS - Date.now();
     if (espera > 0) await new Promise((r) => setTimeout(r, espera));
     this.ultimoPedido = Date.now();

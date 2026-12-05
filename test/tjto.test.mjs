@@ -149,3 +149,13 @@ test("cliente: portal lento vira mensagem clara", async () => {
   const f = async () => { const e = new Error("t"); e.name = "TimeoutError"; throw e; };
   await assert.rejects(new ClienteTJTO(f).buscar({ termo: "x" }), /demorou mais de 20 segundos/);
 });
+
+test("cliente: orçamento de consultas avisa antes de estourar", async () => {
+  const json = { body: JSON.stringify({ response: { docs: [{ ementa: "E" }] } }), headers: { "content-type": "application/json" } };
+  const f = fakeFetch([json, json, json]);
+  const c = new ClienteTJTO(f, 2);
+  await c.ementa("id-1aaaaaaa");
+  await c.ementa("id-2aaaaaaa");
+  await assert.rejects(c.ementa("id-3aaaaaaa"), /limita as consultas a 2 a cada 2 minutos/);
+  assert.equal(f.chamadas.length, 2);
+});

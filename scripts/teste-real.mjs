@@ -34,13 +34,15 @@ if (!primeiro?.id) {
   console.error("FALHOU: nenhum julgado com id.");
   process.exit(1);
 }
-const c = new ClienteTJTO();
+const c = new ClienteTJTO(fetch, 100);
+const pausa = (s) => new Promise((r) => setTimeout(r, s * 1000));
 const e = await c.ementa(primeiro.id);
 console.log(`\nEmenta (${e.ementa.length} caracteres): ${e.ementa.slice(0, 300)}...`);
 console.log(`Citação: ${e.citacao}`);
 const t = await c.inteiroTeor(primeiro.id);
 console.log(`\nInteiro teor: ${t.length} caracteres. Início: ${t.slice(0, 200)}...`);
 
+await pausa(45);
 // Filtros: sentenças de 1º grau num período, ordenadas pelas mais recentes.
 const filtrada = await c.buscar({ termo, tipo: "sentencas", instancia: "1", dataInicio: "01/01/2025", dataFim: "30/06/2025", ordenacao: "recentes", porPagina: 3 });
 console.log(`\nFiltro (sentenças, 1º grau, 1º sem. 2025): total ${filtrada.total}`);
@@ -50,10 +52,12 @@ if (foraDoPeriodo.length) console.warn("ATENÇÃO: há resultados fora do perío
 const monocraticas = await c.buscar({ termo, tipo: "decisoes_monocraticas", porPagina: 2 });
 console.log(`Decisões monocráticas: total ${monocraticas.total}; ${monocraticas.julgados.map((j) => j.processo).join(", ")}`);
 
+await pausa(45);
 // Só a data inicial (o conector completa a final com hoje).
-const soInicio = await c.buscar({ termo, dataInicio: "01/11/2026", porPagina: 3 });
-console.log(`\nSó data inicial (desde 01/11/2026): total ${soInicio.total}; datas: ${soInicio.julgados.map((j) => j.dataJulgamento).join(", ")}`);
+const soInicio = await c.buscar({ termo, dataInicio: "01/09/2026", porPagina: 3 });
+console.log(`\nSó data inicial (desde 01/09/2026): total ${soInicio.total}; datas: ${soInicio.julgados.map((j) => j.dataJulgamento).join(", ")}`);
 
+await pausa(45);
 // Busca só pelo número do processo, com e sem pontuação.
 const numero = primeiro.processo;
 const comMascara = await c.buscar({ numeroProcesso: numero, porPagina: 3 });
