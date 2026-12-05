@@ -8,7 +8,7 @@ import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js"
 import { z } from "zod";
 import { ClienteTJTO, ErroPortal, type Julgado, type ResultadoBusca } from "./tjto.js";
 
-const VERSAO = "0.2.0";
+const VERSAO = "0.2.1";
 const cliente = new ClienteTJTO();
 
 const server = new McpServer(
@@ -21,6 +21,8 @@ const server = new McpServer(
       "IMPORTANTE: o portal bloqueia por cerca de 10 minutos quem faz muitas consultas seguidas. Economize: a busca já traz a ementa e uma citação montada de cada julgado, então NÃO chame obter_ementa_tjto para cada resultado; chame-a só para os poucos julgados (no máximo 2 ou 3) que o usuário for citar e cuja citação oficial completa (com data de juntada) for necessária. Prefira uma busca bem formulada (com E, aspas, filtros e somente_ementa) a várias buscas parecidas. Faça as chamadas uma de cada vez, não em paralelo. Se vier aviso de bloqueio, não tente de novo: responda com o que já tem e diga ao usuário o horário para tentar outra vez.",
   },
 );
+
+const LIMITE_EMENTA = 15000;
 
 function resumir(texto: string, max: number): string {
   return texto.length <= max ? texto : `${texto.slice(0, max).trimEnd()}… [ementa cortada; use obter_ementa_tjto para o texto completo]`;
@@ -90,12 +92,12 @@ server.registerTool(
       somente_ementa: z.boolean().default(false).describe("Se true, procura o termo só no texto da ementa (resultados mais precisos)."),
       ordenacao: z.enum(["relevancia", "recentes", "antigos"]).default("relevancia").describe("Ordem dos resultados."),
       pagina: z.number().int().min(1).default(1).describe("Página de resultados (começa em 1)."),
-      resultados_por_pagina: z.number().int().min(1).max(50).default(10).describe("Quantos julgados por página (1 a 50)."),
+      resultados_por_pagina: z.number().int().min(1).max(20).default(10).describe("Quantos julgados por página (1 a 20)."),
       tamanho_maximo_ementa: z
         .number()
         .int()
         .min(100)
-        .max(20000)
+        .max(8000)
         .default(3000)
         .describe("Corta cada ementa nesse número de caracteres. A maioria das ementas cabe em 3000; aumente em vez de chamar obter_ementa_tjto para cada julgado."),
     },
@@ -147,7 +149,11 @@ server.registerTool(
       const partes = [
         r.processo ? `**Processo:** ${r.processo}` : "",
         "**Ementa:**",
-        r.ementa || "(o portal não trouxe texto de ementa para este documento)",
+        r.ementa
+          ? r.ementa.length > LIMITE_EMENTA
+            ? `${r.ementa.slice(0, LIMITE_EMENTA).trimEnd()}…\n[Texto cortado em ${LIMITE_EMENTA} de ${r.ementa.length} caracteres. Em sentenças e decisões monocráticas, o portal põe a decisão inteira no lugar da ementa: use obter_inteiro_teor_tjto para ler tudo.]`
+            : r.ementa
+          : "(o portal não trouxe texto de ementa para este documento)",
         r.citacao ? `\n**Citação oficial:** ${r.citacao}` : "",
         `\n**Inteiro teor:** https://jurisprudencia.tjto.jus.br/documento.php?uuid=${encodeURIComponent(id.trim())}`,
       ];

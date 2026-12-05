@@ -20,6 +20,9 @@ const VARIACAO_MS = 1000;
 // Depois de um bloqueio anti-robô, não insistir: qualquer pedido nesse período
 // prolonga o bloqueio. O conector responde na hora, sem chamar o portal.
 const PAUSA_APOS_BLOQUEIO_MS = 10 * 60 * 1000;
+// O Claude desiste de uma ferramenta após 60 s; esperar o portal no máximo 20 s
+// deixa folga para a fila e para uma mensagem clara.
+const TEMPO_LIMITE_MS = 20_000;
 const VALIDADE_CACHE_MS = 10 * 60 * 1000;
 
 export type TipoDocumento = "acordaos" | "decisoes_monocraticas" | "sentencas";
@@ -77,23 +80,40 @@ export interface ResultadoBusca {
 
 export class ErroPortal extends Error {}
 
-/** Converte DD/MM/AAAA, DD-MM-AAAA ou AAAA-MM-DD para DD/MM/AAAA. */
+/** Converte DD/MM/AAAA, DD-MM-AAAA ou AAAA-MM-DD para DD/MM/AAAA, recusando datas impossíveis. */
 export function normalizarData(valor: string | undefined): string {
   if (!valor) return "";
   const v = valor.trim();
-  let m = v.match(/^(\d{1,2})[/.-](\d{1,2})[/.-](\d{4})$/);
-  if (m) return `${m[1].padStart(2, "0")}/${m[2].padStart(2, "0")}/${m[3]}`;
-  m = v.match(/^(\d{4})[/.-](\d{1,2})[/.-](\d{1,2})$/);
-  if (m) return `${m[3].padStart(2, "0")}/${m[2].padStart(2, "0")}/${m[1]}`;
-  throw new ErroPortal(`Data inválida: "${valor}". Use o formato DD/MM/AAAA.`);
+  let d: number, m: number, a: number;
+  let r = v.match(/^(\d{1,2})[/.-](\d{1,2})[/.-](\d{4})$/);
+  if (r) [d, m, a] = [Number(r[1]), Number(r[2]), Number(r[3])];
+  else if ((r = v.match(/^(\d{4})[/.-](\d{1,2})[/.-](\d{1,2})$/))) [a, m, d] = [Number(r[1]), Number(r[2]), Number(r[3])];
+  else throw new ErroPortal(`Data inválida: "${valor}". Use o formato DD/MM/AAAA.`);
+  const data = new Date(Date.UTC(a, m - 1, d));
+  if (data.getUTCFullYear() !== a || data.getUTCMonth() !== m - 1 || data.getUTCDate() !== d) {
+    throw new ErroPortal(`Data inexistente: "${valor}". Confira dia e mês (formato DD/MM/AAAA).`);
+  }
+  return `${String(d).padStart(2, "0")}/${String(m).padStart(2, "0")}/${a}`;
+}
+
+const paraOrdenar = (ddmmaaaa: string) => ddmmaaaa.split("/").reverse().join("");
+
+function hojeEmBrasilia(): string {
+  return new Date().toLocaleDateString("pt-BR", { timeZone: "America/Sao_Paulo", day: "2-digit", month: "2-digit", year: "numeric" });
 }
 
 /** Monta o corpo do formulário de busca, como o próprio site envia. */
 export function montarFormulario(f: FiltrosBusca): URLSearchParams {
-  const porPagina = Math.min(Math.max(f.porPagina ?? 10, 1), 50);
+  const porPagina = Math.min(Math.max(f.porPagina ?? 10, 1), 20);
   const pagina = Math.max(f.pagina ?? 1, 1);
-  const dataIni = normalizarData(f.dataInicio);
-  const dataFim = normalizarData(f.dataFim);
+  let dataIni = normalizarData(f.dataInicio);
+  let dataFim = normalizarData(f.dataFim);
+  // O portal só aplica o período com as duas pontas: completa a que faltar.
+  if (dataIni && !dataFim) dataFim = hojeEmBrasilia();
+  if (dataFim && !dataIni) dataIni = "01/01/1900";
+  if (dataIni && dataFim && paraOrdenar(dataIni) > paraOrdenar(dataFim)) {
+    throw new ErroPortal(`A data inicial (${dataIni}) é posterior à data final (${dataFim}).`);
+  }
   const form = new URLSearchParams({
     start: String((pagina - 1) * porPagina),
     rows: String(porPagina),
@@ -223,7 +243,7 @@ export class ClienteTJTO {
 
   private erroBloqueio(): ErroPortal {
     return new ErroPortal(
-      `O portal do TJTO está com a verificação anti-robô ativa e bloqueou as consultas temporariamente. ` +
+      `O portal do TJTO bloqueou as consultas temporariamente (verificação anti-robô ou acesso negado, o que costuma acontecer depois de várias consultas seguidas). ` +
         `Para não prolongar o bloqueio, o conector não vai consultar o portal até as ${this.bloqueioAte()} (horário de Brasília). ` +
         `Até lá, use os resultados que já vieram; depois, tente de novo. A busca manual em https://jurisprudencia.tjto.jus.br/ pode continuar funcionando no navegador.`,
     );
@@ -246,7 +266,7 @@ export class ClienteTJTO {
       resp = await this.fetchFn(`${BASE}/${caminho}`, {
         ...init,
         redirect: "follow",
-        signal: AbortSignal.timeout(60_000),
+        signal: AbortSignal.timeout(TEMPO_LIMITE_MS),
         headers: {
           "User-Agent": USER_AGENT,
           Accept: "text/html,application/xhtml+xml,application/json;q=0.9,*/*;q=0.8",
@@ -256,24 +276,26 @@ export class ClienteTJTO {
         },
       });
     } catch (e) {
+      const nome = (e as Error)?.name;
+      if (nome === "TimeoutError" || nome === "AbortError") {
+        throw new ErroPortal(
+          `O portal do TJTO demorou mais de ${TEMPO_LIMITE_MS / 1000} segundos para responder e a consulta foi cancelada. O site pode estar lento ou fora do ar; tente de novo em alguns minutos.`,
+        );
+      }
       throw new ErroPortal(
         `Não foi possível conectar ao portal do TJTO (${(e as Error).message}). Verifique a internet ou tente de novo em instantes.`,
       );
     }
 
-    if (
-      resp.status === 202 ||
-      resp.status === 405 ||
-      resp.headers.get("x-amzn-waf-action") ||
-      (resp.status === 403 && (await resp.clone().text()).toLowerCase().includes("captcha"))
-    ) {
+    // 202/405 = desafio ou CAPTCHA do AWS WAF; 403 = acesso negado (bloqueio do WAF
+    // ou do servidor). Em todos, insistir só prolonga o bloqueio: pausa de 10 min.
+    if (resp.status === 202 || resp.status === 405 || resp.status === 403 || resp.headers.get("x-amzn-waf-action")) {
       this.bloqueadoAte = Date.now() + PAUSA_APOS_BLOQUEIO_MS;
       throw this.erroBloqueio();
     }
-    if (resp.status === 403) {
-      throw new ErroPortal(
-        "O portal do TJTO recusou o acesso (HTTP 403). Isso costuma acontecer quando o acesso parte de servidores fora do Brasil ou de redes bloqueadas pelo tribunal.",
-      );
+    if (resp.status === 429) {
+      this.bloqueadoAte = Date.now() + 2 * 60 * 1000;
+      throw new ErroPortal(`O portal do TJTO pediu para diminuir o ritmo das consultas. Tente de novo depois das ${this.bloqueioAte()} (horário de Brasília).`);
     }
     if (!resp.ok) {
       throw new ErroPortal(`O portal do TJTO respondeu com erro HTTP ${resp.status}. Tente de novo em alguns minutos.`);

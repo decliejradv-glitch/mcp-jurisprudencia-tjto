@@ -2,6 +2,10 @@ name: Testes
 on:
   push:
   pull_request:
+  schedule:
+    # Toda segunda-feira, 9h (Brasília): confere se o portal do TJTO mudou.
+    # Se falhar, o GitHub manda e-mail para o dono do repositório.
+    - cron: "0 12 * * 1"
   workflow_dispatch:
     inputs:
       teste_real:
@@ -19,10 +23,10 @@ jobs:
       - run: npm ci
       - run: npm test
       - name: Teste no portal real
-        if: github.event_name == 'workflow_dispatch' && inputs.teste_real
+        if: github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.teste_real)
         run: npm run teste-real
       - name: Guardar a página baixada
-        if: always() && github.event_name == 'workflow_dispatch'
+        if: always() && github.event_name != 'push' && github.event_name != 'pull_request'
         uses: actions/upload-artifact@v4
         with:
           name: pagina-real

@@ -126,3 +126,26 @@ test("cliente: pedidos simultâneos saem um de cada vez, com pausa", async () =>
   assert.equal(b.ementa, "B");
   assert.ok(horas[1] - horas[0] >= 2900, `intervalo foi ${horas[1] - horas[0]} ms`);
 });
+
+test("datas: recusa impossíveis e invertidas; completa a ponta que falta", () => {
+  assert.throws(() => normalizarData("31/02/2025"), /inexistente/);
+  assert.throws(() => montarFormulario({ termo: "x", dataInicio: "10/05/2025", dataFim: "01/05/2025" }), /posterior/);
+  const so_inicio = montarFormulario({ termo: "x", dataInicio: "01/01/2025" });
+  assert.match(so_inicio.get("dat_jul_fim"), /^\d\d\/\d\d\/\d{4}$/);
+  const so_fim = montarFormulario({ termo: "x", dataFim: "01/01/2025" });
+  assert.equal(so_fim.get("dat_jul_ini"), "01/01/1900");
+  assert.equal(montarFormulario({ termo: "x", porPagina: 50 }).get("rows"), "20");
+});
+
+test("cliente: acesso negado (403) também ativa a pausa", async () => {
+  const f = fakeFetch([{ body: "Forbidden", status: 403 }]);
+  const c = new ClienteTJTO(f);
+  await assert.rejects(c.buscar({ termo: "x" }), /bloqueou as consultas temporariamente/);
+  await assert.rejects(c.buscar({ termo: "y" }), /não vai consultar o portal/);
+  assert.equal(f.chamadas.length, 1);
+});
+
+test("cliente: portal lento vira mensagem clara", async () => {
+  const f = async () => { const e = new Error("t"); e.name = "TimeoutError"; throw e; };
+  await assert.rejects(new ClienteTJTO(f).buscar({ termo: "x" }), /demorou mais de 20 segundos/);
+});

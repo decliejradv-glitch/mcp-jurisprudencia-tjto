@@ -49,4 +49,17 @@ const foraDoPeriodo = filtrada.julgados.filter((j) => !/\/2025$/.test(j.dataJulg
 if (foraDoPeriodo.length) console.warn("ATENÇÃO: há resultados fora do período pedido.");
 const monocraticas = await c.buscar({ termo, tipo: "decisoes_monocraticas", porPagina: 2 });
 console.log(`Decisões monocráticas: total ${monocraticas.total}; ${monocraticas.julgados.map((j) => j.processo).join(", ")}`);
+
+// Só a data inicial (o conector completa a final com hoje).
+const soInicio = await c.buscar({ termo, dataInicio: "01/11/2026", porPagina: 3 });
+console.log(`\nSó data inicial (desde 01/11/2026): total ${soInicio.total}; datas: ${soInicio.julgados.map((j) => j.dataJulgamento).join(", ")}`);
+
+// Busca só pelo número do processo, com e sem pontuação.
+const numero = primeiro.processo;
+const comMascara = await c.buscar({ numeroProcesso: numero, porPagina: 3 });
+console.log(`Número com pontuação (${numero}): total ${comMascara.total}; ${comMascara.julgados.map((j) => j.processo).join(", ")}`);
+const soDigitos = await c.buscar({ numeroProcesso: numero.replace(/\D/g, ""), porPagina: 3 });
+console.log(`Número só com dígitos: total ${soDigitos.total}; ${soDigitos.julgados.map((j) => j.processo).join(", ")}`);
+if (!comMascara.julgados.some((j) => j.processo === numero)) console.warn("ATENÇÃO: a busca pelo número com pontuação não achou o processo.");
+if (!soDigitos.julgados.some((j) => j.processo === numero)) console.warn("ATENÇÃO: a busca pelo número só com dígitos não achou o processo.");
 console.log("\nOK: busca, ementa, inteiro teor e filtros funcionaram.");
