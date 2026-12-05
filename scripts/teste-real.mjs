@@ -28,6 +28,8 @@ if (!lido) {
 console.log(`Total: ${lido.total}; nesta página: ${lido.julgados.length}`);
 for (const j of lido.julgados) console.log(`- ${j.processo} | ${j.classe} | ${j.relator} | ${j.dataJulgamento} | id ${j.id}`);
 const primeiro = lido.julgados[0];
+console.log("\nCampos do 1º resultado:", JSON.stringify({ ...primeiro, ementa: primeiro?.ementa.slice(0, 150) }, null, 1));
+console.log("Tamanho das ementas na lista:", lido.julgados.map((j) => j.ementa.length).join(", "));
 if (!primeiro?.id) {
   console.error("FALHOU: nenhum julgado com id.");
   process.exit(1);
@@ -38,4 +40,13 @@ console.log(`\nEmenta (${e.ementa.length} caracteres): ${e.ementa.slice(0, 300)}
 console.log(`Citação: ${e.citacao}`);
 const t = await c.inteiroTeor(primeiro.id);
 console.log(`\nInteiro teor: ${t.length} caracteres. Início: ${t.slice(0, 200)}...`);
-console.log("\nOK: busca, ementa e inteiro teor funcionaram.");
+
+// Filtros: sentenças de 1º grau num período, ordenadas pelas mais recentes.
+const filtrada = await c.buscar({ termo, tipo: "sentencas", instancia: "1", dataInicio: "01/01/2025", dataFim: "30/06/2025", ordenacao: "recentes", porPagina: 3 });
+console.log(`\nFiltro (sentenças, 1º grau, 1º sem. 2025): total ${filtrada.total}`);
+for (const j of filtrada.julgados) console.log(`- ${j.processo} | ${j.classe} | ${j.dataJulgamento} | ${j.competencia}`);
+const foraDoPeriodo = filtrada.julgados.filter((j) => !/\/2025$/.test(j.dataJulgamento));
+if (foraDoPeriodo.length) console.warn("ATENÇÃO: há resultados fora do período pedido.");
+const monocraticas = await c.buscar({ termo, tipo: "decisoes_monocraticas", porPagina: 2 });
+console.log(`Decisões monocráticas: total ${monocraticas.total}; ${monocraticas.julgados.map((j) => j.processo).join(", ")}`);
+console.log("\nOK: busca, ementa, inteiro teor e filtros funcionaram.");
