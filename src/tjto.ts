@@ -235,8 +235,6 @@ export class ClienteTJTO {
   private fila: Promise<unknown> = Promise.resolve();
   private bloqueadoAte = 0;
   private cache = new Map<string, { quando: number; valor: unknown }>();
-  /** Ementas vindas da busca, para responder sem novo pedido se o portal bloquear. */
-  private ementasDaBusca = new Map<string, Julgado>();
 
   private pedidosRecentes: number[] = [];
 
@@ -255,7 +253,7 @@ export class ClienteTJTO {
     return new ErroPortal(
       `O portal do TJTO bloqueou as consultas temporariamente (verificação anti-robô ou acesso negado, o que costuma acontecer depois de várias consultas seguidas). ` +
         `Para não prolongar o bloqueio, o conector não vai consultar o portal até as ${this.bloqueioAte()} (horário de Brasília). ` +
-        `Até lá, use os resultados que já vieram; depois, tente de novo. A busca manual em https://jurisprudencia.tjto.jus.br/ pode continuar funcionando no navegador.`,
+        `Até lá, use apenas os resultados oficiais que já vieram, sem montar citações; depois, tente de novo. A busca manual em https://jurisprudencia.tjto.jus.br/ pode continuar funcionando no navegador.`,
     );
   }
 
@@ -273,7 +271,7 @@ export class ClienteTJTO {
       const segundos = Math.ceil((this.pedidosRecentes[0] + JANELA_ORCAMENTO_MS - agora) / 1000);
       throw new ErroPortal(
         `Para não acionar o bloqueio anti-robô do portal do TJTO, o conector limita as consultas a ${this.orcamento} a cada 2 minutos, e esse limite foi atingido. ` +
-          `Tente de novo em ${segundos} segundos. Enquanto isso, use os resultados que já vieram (a busca já traz ementa e citação montada).`,
+          `Tente de novo em ${segundos} segundos. Enquanto isso, use apenas os resultados oficiais que já vieram, sem montar citações.`,
       );
     }
     this.pedidosRecentes.push(agora);
@@ -361,14 +359,7 @@ export class ClienteTJTO {
       linkConsulta: `${BASE}/consulta.php?q=${encodeURIComponent(f.termo ?? "")}`,
     };
     this.guardar(chave, resultado);
-    for (const j of resultado.julgados) if (j.id) this.ementasDaBusca.set(j.id, j);
-    if (this.ementasDaBusca.size > 500) this.ementasDaBusca.delete(this.ementasDaBusca.keys().next().value as string);
     return resultado;
-  }
-
-  /** O julgado como veio numa busca recente (para responder sem novo pedido). */
-  julgadoDaBusca(id: string): Julgado | undefined {
-    return this.ementasDaBusca.get(id);
   }
 
   async ementa(id: string): Promise<{ ementa: string; citacao: string; processo: string; campos: Record<string, unknown> }> {

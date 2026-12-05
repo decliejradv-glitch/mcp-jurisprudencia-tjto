@@ -17,8 +17,10 @@ const server = new McpServer(
     instructions:
       "Pesquisa no portal oficial de jurisprudência do Tribunal de Justiça do Tocantins (jurisprudencia.tjto.jus.br). " +
       "Use buscar_jurisprudencia_tjto para encontrar julgados; depois obter_ementa_tjto (ementa e citação oficial) ou obter_inteiro_teor_tjto (texto completo) com o id de um resultado. " +
-      "Sempre cite o número do processo, o relator, a data e o link do julgado. Não invente julgados: cite só o que as ferramentas devolveram. " +
-      "IMPORTANTE: o portal bloqueia por cerca de 10 minutos quem faz muitas consultas seguidas. Economize: a busca já traz a ementa e uma citação montada de cada julgado, então NÃO chame obter_ementa_tjto para cada resultado; chame-a só para os poucos julgados (no máximo 2 ou 3) que o usuário for citar e cuja citação oficial completa (com data de juntada) for necessária. Prefira uma busca bem formulada (com E, aspas, filtros e somente_ementa) a várias buscas parecidas. Faça as chamadas uma de cada vez, não em paralelo. Se vier aviso de bloqueio, não tente de novo: responda com o que já tem e diga ao usuário o horário para tentar outra vez.",
+      "REGRA DE PRECISÃO: use somente informações oficiais devolvidas pelas ferramentas, exatamente como vieram do portal. Nunca monte, complete, corrija ou reformate citações. " +
+      "Para citar um julgado, use apenas a 'Citação oficial' devolvida por obter_ementa_tjto, transcrita literalmente. Se a citação oficial não tiver sido obtida (por bloqueio, erro ou porque o portal não a traz), diga isso claramente e apresente só os dados que vieram do portal, sem montar citação. " +
+      "Não invente julgados, números, datas, relatores, valores ou teses: tudo o que afirmar sobre um julgado deve estar no texto devolvido pelas ferramentas. Se o trecho da ementa da busca estiver cortado, diga isso ou obtenha a íntegra com obter_ementa_tjto. " +
+      "O portal bloqueia por cerca de 10 minutos quem faz muitas consultas seguidas, e o conector limita as consultas a 6 a cada 2 minutos. Por isso: prefira uma busca bem formulada (com E, aspas, filtros e somente_ementa) a várias buscas parecidas; chame obter_ementa_tjto só para os julgados que o usuário realmente vai usar; faça uma chamada por vez, nunca em paralelo. Se vier aviso de bloqueio ou de limite, não tente de novo: responda com o que já tem, deixando claro o que ficou sem citação oficial, e informe o horário para tentar outra vez.",
   },
 );
 
@@ -42,14 +44,8 @@ function formatarJulgado(j: Julgado, n: number, maxEmenta: number): string {
   for (const [k, v] of Object.entries(j.outrosCampos)) add(k, v);
   add("Inteiro teor", j.linkInteiroTeor);
   add("Processo no e-Proc", j.linkProcesso);
-  if (j.processo && j.relator && j.dataJulgamento) {
-    add(
-      "Citação (montada a partir da busca, sem a data de juntada)",
-      `(TJTO, ${j.classe || "Processo"}, ${j.processo}, Rel. ${j.relator}, julgado em ${j.dataJulgamento})`,
-    );
-  }
   add("id (para obter ementa/inteiro teor)", j.id);
-  if (j.ementa) linhas.push("", `> ${resumir(j.ementa, maxEmenta).replace(/\n/g, "\n> ")}`);
+  if (j.ementa) linhas.push("", "Ementa, como exibida na lista de resultados do portal:", `> ${resumir(j.ementa, maxEmenta).replace(/\n/g, "\n> ")}`);
   return linhas.join("\n");
 }
 
@@ -129,32 +125,26 @@ server.registerTool(
   {
     title: "Obter ementa completa (TJTO)",
     description:
-      "Devolve a ementa completa e a citação oficial pronta (com data de juntada) de um julgado do TJTO, a partir do id da busca. " +
-      "A busca já traz a ementa e uma citação montada: use esta ferramenta só para os poucos julgados que serão citados formalmente, uma chamada por vez.",
+      "Devolve a ementa completa e a citação oficial (rodapé da ementa, com data de juntada), exatamente como o portal do TJTO as publica, a partir do id da busca. " +
+      "É a única fonte de citação: use-a para cada julgado que for citado, uma chamada por vez.",
     inputSchema: { id: z.string().min(8).describe("O id do julgado, como aparece no resultado da busca.") },
     annotations: { readOnlyHint: true, openWorldHint: true, idempotentHint: true },
   },
   async ({ id }) => {
     try {
-      let r;
-      try {
-        r = await cliente.ementa(id.trim());
-      } catch (e) {
-        const j = cliente.julgadoDaBusca(id.trim());
-        if (!(e instanceof ErroPortal) || !j?.ementa) throw e;
-        const aviso = `${e.message}\n\nEnquanto isso, segue a ementa como veio na busca${j.ementa.length > 2900 ? " (pode estar incompleta)" : ""}:`;
-        const citacao = `(TJTO, ${j.classe || "Processo"}, ${j.processo}, Rel. ${j.relator}, julgado em ${j.dataJulgamento})`;
-        return { content: [{ type: "text", text: `${aviso}\n\n**Processo:** ${j.processo}\n**Ementa:**\n${j.ementa}\n\n**Citação (montada, sem data de juntada):** ${citacao}\n\n**Inteiro teor:** ${j.linkInteiroTeor}` }] };
-      }
+      const r = await cliente.ementa(id.trim());
       const partes = [
         r.processo ? `**Processo:** ${r.processo}` : "",
+        "Fonte: portal oficial de jurisprudência do TJTO (ementa.php).",
         "**Ementa:**",
         r.ementa
           ? r.ementa.length > LIMITE_EMENTA
             ? `${r.ementa.slice(0, LIMITE_EMENTA).trimEnd()}…\n[Texto cortado em ${LIMITE_EMENTA} de ${r.ementa.length} caracteres. Em sentenças e decisões monocráticas, o portal põe a decisão inteira no lugar da ementa: use obter_inteiro_teor_tjto para ler tudo.]`
             : r.ementa
           : "(o portal não trouxe texto de ementa para este documento)",
-        r.citacao ? `\n**Citação oficial:** ${r.citacao}` : "",
+        r.citacao
+          ? `\n**Citação oficial (rodapé da ementa no portal, transcrever literalmente):** ${r.citacao}`
+          : "\n**Citação oficial:** o portal não publicou citação para este documento. Não monte uma; cite apenas os dados acima, informando a fonte.",
         `\n**Inteiro teor:** https://jurisprudencia.tjto.jus.br/documento.php?uuid=${encodeURIComponent(id.trim())}`,
       ];
       return { content: [{ type: "text", text: partes.filter(Boolean).join("\n") }] };

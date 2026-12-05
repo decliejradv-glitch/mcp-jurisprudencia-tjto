@@ -34,6 +34,28 @@ if (!primeiro?.id) {
   console.error("FALHOU: nenhum julgado com id.");
   process.exit(1);
 }
+// Diagnóstico: busca só pelo número do processo, com o pedido cru (mostra o código HTTP).
+{
+  await new Promise((r) => setTimeout(r, 5000));
+  const numero = primeiro.processo;
+  for (const [rotulo, extra] of [["termo vazio", { q: "" }], ["número também no termo", { q: numero }]]) {
+    const f = montarFormulario({ numeroProcesso: numero, porPagina: 3 });
+    for (const [k, v] of Object.entries(extra)) f.set(k, v);
+    const r = await fetch(`${BASE}/consulta.php`, {
+      method: "POST",
+      body: f.toString(),
+      headers: {
+        "Content-Type": "application/x-www-form-urlencoded; charset=UTF-8",
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/139.0.0.0 Safari/537.36",
+        "Accept-Language": "pt-BR,pt;q=0.9",
+      },
+    });
+    const corpo = await r.text();
+    const l = lerResultados(corpo);
+    console.log(`DIAG número (${rotulo}): HTTP ${r.status}, waf=${r.headers.get("x-amzn-waf-action")}, total=${l?.total}, achou=${l?.julgados.some((j) => j.processo === numero)}, início="${corpo.slice(0, 120).replace(/\s+/g, " ")}"`);
+    await new Promise((r) => setTimeout(r, 5000));
+  }
+}
 const c = new ClienteTJTO(fetch, 100);
 const pausa = (s) => new Promise((r) => setTimeout(r, s * 1000));
 const e = await c.ementa(primeiro.id);
