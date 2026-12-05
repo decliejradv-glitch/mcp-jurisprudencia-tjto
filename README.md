@@ -72,7 +72,7 @@ npm run teste-real  # faz 1 busca, 1 ementa e 1 inteiro teor no portal de verdad
 npm run pacote      # gera o instalador mcp-jurisprudencia-tjto.mcpb
 ```
 
-Para publicar uma nova versão com instalador: crie uma tag `vX.Y.Z` e envie (`git push --tags`); o GitHub Actions gera o `.mcpb` e anexa à Release.
+Para publicar uma nova versão com instalador: no GitHub, crie uma Release ("Draft a new release", tag `vX.Y.Z`) e publique; o GitHub Actions gera o `.mcpb` e o anexa à Release sozinho.
 
 Como o portal funciona (levantado a partir de projetos abertos como [juscraper](https://github.com/jtrecenti/juscraper)): a busca é `POST consulta.php` (campos `q`, `start`, `rows`, `type_minuta_selected`, `tip_criterio_inst`, `tip_criterio_data`, `numero_processo`, `tempo_julgados`, `dat_jul_ini`, `dat_jul_fim`, `soementa`); a ementa é `GET ementa.php?id=<id>` (JSON); o inteiro teor é `GET documento.php?uuid=<id>` (HTML).
 
