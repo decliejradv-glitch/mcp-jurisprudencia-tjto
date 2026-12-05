@@ -72,7 +72,8 @@ No Claude Code: `claude mcp add jurisprudencia-tjto -- node /CAMINHO/COMPLETO/mc
 ## Limites e cuidados
 
 - **Roda no seu computador.** O conector acessa o portal a partir da sua internet. O portal do TJTO recusa acessos de muitos servidores na nuvem, por isso esta versão não é um conector remoto.
-- **Bloqueio temporário.** Depois de muitas buscas seguidas, o portal pede uma verificação anti-robô. O conector não tenta burlar isso: ele espera ~1 segundo entre pedidos, guarda as respostas recentes por 10 minutos e, se o portal bloquear, avisa para esperar uns 10 minutos.
+- **Bloqueio temporário (anti-robô).** O portal do TJTO tem uma proteção que, depois de várias consultas seguidas, bloqueia o acesso por cerca de 10 minutos. Na versão 0.1.0 isso acontecia depois de umas 4 consultas (uma busca e algumas ementas). Desde a versão 0.2.0 o conector: faz uma consulta por vez, com pausa de 3 a 4 segundos entre elas; já entrega a ementa e uma citação montada na própria busca, para o Claude não precisar consultar a ementa de cada julgado; e, se o portal bloquear, para de consultar por 10 minutos e informa o horário em que dá para tentar de novo (insistir só prolonga o bloqueio). O conector não tenta burlar a proteção. Detalhes: [issue sobre o bloqueio](../../issues).
+- **Dica:** peça ao Claude uma busca bem específica (ex.: com "aspas", E, período e "só na ementa") em vez de várias buscas parecidas.
 - **Formato do portal.** O portal não tem API pública; o conector lê as páginas do site. Se o tribunal mudar o layout, a busca pode parar de funcionar até uma atualização.
 - **Inteiro teor.** O texto vem da página HTML do portal e não substitui o documento oficial assinado.
 

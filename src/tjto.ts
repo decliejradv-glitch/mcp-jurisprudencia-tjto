@@ -13,7 +13,13 @@ import * as cheerio from "cheerio";
 export const BASE = "https://jurisprudencia.tjto.jus.br";
 const USER_AGENT =
   "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/139.0.0.0 Safari/537.36";
-const INTERVALO_MINIMO_MS = 1200;
+// Pausa mínima entre dois pedidos ao portal, mais um pequeno sorteio, para não
+// parecer robô. Pedidos simultâneos entram numa fila e saem um de cada vez.
+const INTERVALO_MINIMO_MS = 3000;
+const VARIACAO_MS = 1000;
+// Depois de um bloqueio anti-robô, não insistir: qualquer pedido nesse período
+// prolonga o bloqueio. O conector responde na hora, sem chamar o portal.
+const PAUSA_APOS_BLOQUEIO_MS = 10 * 60 * 1000;
 const VALIDADE_CACHE_MS = 10 * 60 * 1000;
 
 export type TipoDocumento = "acordaos" | "decisoes_monocraticas" | "sentencas";
@@ -201,12 +207,37 @@ function decodificar(buf: ArrayBuffer, contentType: string | null): string {
 
 export class ClienteTJTO {
   private ultimoPedido = 0;
+  private fila: Promise<unknown> = Promise.resolve();
+  private bloqueadoAte = 0;
   private cache = new Map<string, { quando: number; valor: unknown }>();
+  /** Ementas vindas da busca, para responder sem novo pedido se o portal bloquear. */
+  private ementasDaBusca = new Map<string, Julgado>();
 
   constructor(private readonly fetchFn: typeof fetch = fetch) {}
 
-  private async pedir(caminho: string, init: RequestInit = {}): Promise<string> {
-    const espera = this.ultimoPedido + INTERVALO_MINIMO_MS - Date.now();
+  /** Em bloqueio? Devolve a hora (HH:MM, horário de Brasília) em que pode tentar de novo. */
+  bloqueioAte(): string | null {
+    if (Date.now() >= this.bloqueadoAte) return null;
+    return new Date(this.bloqueadoAte).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit", timeZone: "America/Sao_Paulo" });
+  }
+
+  private erroBloqueio(): ErroPortal {
+    return new ErroPortal(
+      `O portal do TJTO está com a verificação anti-robô ativa e bloqueou as consultas temporariamente. ` +
+        `Para não prolongar o bloqueio, o conector não vai consultar o portal até as ${this.bloqueioAte()} (horário de Brasília). ` +
+        `Até lá, use os resultados que já vieram; depois, tente de novo. A busca manual em https://jurisprudencia.tjto.jus.br/ pode continuar funcionando no navegador.`,
+    );
+  }
+
+  private pedir(caminho: string, init: RequestInit = {}): Promise<string> {
+    const vez = this.fila.then(() => this.pedirAgora(caminho, init));
+    this.fila = vez.catch(() => undefined);
+    return vez;
+  }
+
+  private async pedirAgora(caminho: string, init: RequestInit): Promise<string> {
+    if (this.bloqueioAte()) throw this.erroBloqueio();
+    const espera = this.ultimoPedido + INTERVALO_MINIMO_MS + Math.random() * VARIACAO_MS - Date.now();
     if (espera > 0) await new Promise((r) => setTimeout(r, espera));
     this.ultimoPedido = Date.now();
 
@@ -236,9 +267,8 @@ export class ClienteTJTO {
       resp.headers.get("x-amzn-waf-action") ||
       (resp.status === 403 && (await resp.clone().text()).toLowerCase().includes("captcha"))
     ) {
-      throw new ErroPortal(
-        "O portal do TJTO pediu uma verificação anti-robô (isso acontece depois de muitas buscas seguidas). Aguarde uns 10 minutos e tente de novo, ou faça a busca direto em https://jurisprudencia.tjto.jus.br/.",
-      );
+      this.bloqueadoAte = Date.now() + PAUSA_APOS_BLOQUEIO_MS;
+      throw this.erroBloqueio();
     }
     if (resp.status === 403) {
       throw new ErroPortal(
@@ -289,7 +319,14 @@ export class ClienteTJTO {
       linkConsulta: `${BASE}/consulta.php?q=${encodeURIComponent(f.termo ?? "")}`,
     };
     this.guardar(chave, resultado);
+    for (const j of resultado.julgados) if (j.id) this.ementasDaBusca.set(j.id, j);
+    if (this.ementasDaBusca.size > 500) this.ementasDaBusca.delete(this.ementasDaBusca.keys().next().value as string);
     return resultado;
+  }
+
+  /** O julgado como veio numa busca recente (para responder sem novo pedido). */
+  julgadoDaBusca(id: string): Julgado | undefined {
+    return this.ementasDaBusca.get(id);
   }
 
   async ementa(id: string): Promise<{ ementa: string; citacao: string; processo: string; campos: Record<string, unknown> }> {

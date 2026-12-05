@@ -2,7 +2,7 @@
   "manifest_version": "0.2",
   "name": "jurisprudencia-tjto",
   "display_name": "Jurisprudência TJTO",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Pesquisa acórdãos, decisões monocráticas e sentenças no portal oficial de jurisprudência do TJ do Tocantins.",
   "long_description": "Conector não oficial para o Claude que consulta o portal público https://jurisprudencia.tjto.jus.br/. Busca por termo e filtros (tipo de documento, instância, período de julgamento, número do processo, só na ementa) e devolve número do processo, classe, relator, competência, datas, ementa e links. Também traz a ementa completa com a citação oficial e o inteiro teor. Não é mantido pelo TJTO. Funciona no Claude Desktop (Windows e Mac); não funciona no claude.ai pelo navegador nem no aplicativo de celular.",
   "author": {

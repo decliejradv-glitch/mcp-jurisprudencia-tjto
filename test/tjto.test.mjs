@@ -105,3 +105,24 @@ test("cliente: ementa em JSON e decodificação ISO-8859-1", async () => {
   const t = await c.inteiroTeor("abc12345");
   assert.match(t, /^Acórdão Acórdão/);
 });
+
+test("cliente: depois do bloqueio não insiste no portal", async () => {
+  const f = fakeFetch([{ body: "", status: 202 }]);
+  const c = new ClienteTJTO(f);
+  await assert.rejects(c.buscar({ termo: "x" }), /anti-robô/);
+  await assert.rejects(c.buscar({ termo: "y" }), /não vai consultar o portal até as \d\d:\d\d/);
+  assert.equal(f.chamadas.length, 1);
+  assert.ok(c.bloqueioAte());
+});
+
+test("cliente: pedidos simultâneos saem um de cada vez, com pausa", async () => {
+  const json = (t) => ({ body: JSON.stringify({ response: { docs: [{ ementa: t }] } }), headers: { "content-type": "application/json" } });
+  const horas = [];
+  const base = fakeFetch([json("A"), json("B")]);
+  const f = async (...a) => { horas.push(Date.now()); return base(...a); };
+  const c = new ClienteTJTO(f);
+  const [a, b] = await Promise.all([c.ementa("id-aaaaaaaa"), c.ementa("id-bbbbbbbb")]);
+  assert.equal(a.ementa, "A");
+  assert.equal(b.ementa, "B");
+  assert.ok(horas[1] - horas[0] >= 2900, `intervalo foi ${horas[1] - horas[0]} ms`);
+});

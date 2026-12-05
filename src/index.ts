@@ -8,7 +8,7 @@ import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js"
 import { z } from "zod";
 import { ClienteTJTO, ErroPortal, type Julgado, type ResultadoBusca } from "./tjto.js";
 
-const VERSAO = "0.1.0";
+const VERSAO = "0.2.0";
 const cliente = new ClienteTJTO();
 
 const server = new McpServer(
@@ -18,7 +18,7 @@ const server = new McpServer(
       "Pesquisa no portal oficial de jurisprudência do Tribunal de Justiça do Tocantins (jurisprudencia.tjto.jus.br). " +
       "Use buscar_jurisprudencia_tjto para encontrar julgados; depois obter_ementa_tjto (ementa e citação oficial) ou obter_inteiro_teor_tjto (texto completo) com o id de um resultado. " +
       "Sempre cite o número do processo, o relator, a data e o link do julgado. Não invente julgados: cite só o que as ferramentas devolveram. " +
-      "O portal bloqueia temporariamente quem faz muitas buscas seguidas, então prefira poucas buscas bem formuladas.",
+      "IMPORTANTE: o portal bloqueia por cerca de 10 minutos quem faz muitas consultas seguidas. Economize: a busca já traz a ementa e uma citação montada de cada julgado, então NÃO chame obter_ementa_tjto para cada resultado; chame-a só para os poucos julgados (no máximo 2 ou 3) que o usuário for citar e cuja citação oficial completa (com data de juntada) for necessária. Prefira uma busca bem formulada (com E, aspas, filtros e somente_ementa) a várias buscas parecidas. Faça as chamadas uma de cada vez, não em paralelo. Se vier aviso de bloqueio, não tente de novo: responda com o que já tem e diga ao usuário o horário para tentar outra vez.",
   },
 );
 
@@ -40,6 +40,12 @@ function formatarJulgado(j: Julgado, n: number, maxEmenta: number): string {
   for (const [k, v] of Object.entries(j.outrosCampos)) add(k, v);
   add("Inteiro teor", j.linkInteiroTeor);
   add("Processo no e-Proc", j.linkProcesso);
+  if (j.processo && j.relator && j.dataJulgamento) {
+    add(
+      "Citação (montada a partir da busca, sem a data de juntada)",
+      `(TJTO, ${j.classe || "Processo"}, ${j.processo}, Rel. ${j.relator}, julgado em ${j.dataJulgamento})`,
+    );
+  }
   add("id (para obter ementa/inteiro teor)", j.id);
   if (j.ementa) linhas.push("", `> ${resumir(j.ementa, maxEmenta).replace(/\n/g, "\n> ")}`);
   return linhas.join("\n");
@@ -90,8 +96,8 @@ server.registerTool(
         .int()
         .min(100)
         .max(20000)
-        .default(1500)
-        .describe("Corta cada ementa nesse número de caracteres, para respostas mais enxutas."),
+        .default(3000)
+        .describe("Corta cada ementa nesse número de caracteres. A maioria das ementas cabe em 3000; aumente em vez de chamar obter_ementa_tjto para cada julgado."),
     },
     annotations: { readOnlyHint: true, openWorldHint: true, idempotentHint: true },
   },
@@ -120,13 +126,24 @@ server.registerTool(
   "obter_ementa_tjto",
   {
     title: "Obter ementa completa (TJTO)",
-    description: "Devolve a ementa completa e a citação oficial pronta (rodapé da ementa) de um julgado do TJTO, a partir do id que aparece na busca.",
+    description:
+      "Devolve a ementa completa e a citação oficial pronta (com data de juntada) de um julgado do TJTO, a partir do id da busca. " +
+      "A busca já traz a ementa e uma citação montada: use esta ferramenta só para os poucos julgados que serão citados formalmente, uma chamada por vez.",
     inputSchema: { id: z.string().min(8).describe("O id do julgado, como aparece no resultado da busca.") },
     annotations: { readOnlyHint: true, openWorldHint: true, idempotentHint: true },
   },
   async ({ id }) => {
     try {
-      const r = await cliente.ementa(id.trim());
+      let r;
+      try {
+        r = await cliente.ementa(id.trim());
+      } catch (e) {
+        const j = cliente.julgadoDaBusca(id.trim());
+        if (!(e instanceof ErroPortal) || !j?.ementa) throw e;
+        const aviso = `${e.message}\n\nEnquanto isso, segue a ementa como veio na busca${j.ementa.length > 2900 ? " (pode estar incompleta)" : ""}:`;
+        const citacao = `(TJTO, ${j.classe || "Processo"}, ${j.processo}, Rel. ${j.relator}, julgado em ${j.dataJulgamento})`;
+        return { content: [{ type: "text", text: `${aviso}\n\n**Processo:** ${j.processo}\n**Ementa:**\n${j.ementa}\n\n**Citação (montada, sem data de juntada):** ${citacao}\n\n**Inteiro teor:** ${j.linkInteiroTeor}` }] };
+      }
       const partes = [
         r.processo ? `**Processo:** ${r.processo}` : "",
         "**Ementa:**",
