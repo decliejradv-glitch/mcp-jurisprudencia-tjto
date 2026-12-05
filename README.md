@@ -4,6 +4,18 @@ Conector (servidor MCP) que permite ao Claude pesquisar **acórdãos, decisões 
 
 > Projeto independente e não oficial. Não é mantido nem endossado pelo TJTO. Os dados vêm do portal público do tribunal; confira sempre o documento original antes de citar.
 
+## Onde funciona
+
+| Versão do Claude | Funciona? |
+|---|---|
+| Claude Desktop (Windows e Mac) | ✅ Sim, com o instalador de dois cliques |
+| Claude Code (terminal, VS Code, JetBrains) | ✅ Sim, com a instalação manual abaixo |
+| Outros programas compatíveis com MCP (ex.: Cursor) | ✅ Sim, com a instalação manual abaixo |
+| claude.ai no navegador | ❌ Não |
+| Aplicativo do Claude no celular (Android e iPhone) | ❌ Não |
+
+Por quê: este conector roda **dentro do seu computador**. O site claude.ai e o aplicativo de celular só aceitam conectores remotos (hospedados num servidor na internet), e esta versão não é remota.
+
 ## O que ele faz
 
 Depois de instalado, basta pedir ao Claude em linguagem natural, por exemplo:
