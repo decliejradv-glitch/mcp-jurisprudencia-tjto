@@ -23,10 +23,11 @@ const PAUSA_APOS_BLOQUEIO_MS = 10 * 60 * 1000;
 // O Claude desiste de uma ferramenta após 60 s; esperar o portal no máximo 20 s
 // deixa folga para a fila e para uma mensagem clara.
 const TEMPO_LIMITE_MS = 20_000;
-// Orçamento de consultas: no máximo 6 pedidos ao portal a cada 2 minutos. Nos
-// testes, o portal bloqueou depois de 4 a 7 consultas seguidas; passar do
-// orçamento devolve um aviso na hora, em vez de arriscar 10 minutos de bloqueio.
-const ORCAMENTO_PEDIDOS = 6;
+// Orçamento de consultas: no máximo 4 pedidos ao portal a cada 2 minutos. Nos
+// testes de 05/12/2026, o portal bloqueou depois de 4 a 7 consultas em poucos
+// minutos, mesmo espaçadas; passar do orçamento devolve um aviso na hora, em vez
+// de arriscar 10 minutos de bloqueio.
+const ORCAMENTO_PEDIDOS = 4;
 const JANELA_ORCAMENTO_MS = 2 * 60 * 1000;
 const VALIDADE_CACHE_MS = 10 * 60 * 1000;
 
