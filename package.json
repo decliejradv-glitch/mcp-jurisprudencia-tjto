@@ -1,0 +1,43 @@
+{
+  "name": "mcp-jurisprudencia-tjto",
+  "version": "0.1.0",
+  "description": "Servidor MCP para pesquisar jurisprudência (acórdãos, decisões monocráticas e sentenças) no portal oficial do Tribunal de Justiça do Estado do Tocantins (TJTO).",
+  "type": "module",
+  "main": "dist/index.js",
+  "bin": {
+    "mcp-jurisprudencia-tjto": "dist/index.js"
+  },
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE"
+  ],
+  "scripts": {
+    "build": "tsc",
+    "start": "node dist/index.js",
+    "test": "npm run build && node --test test/*.test.mjs",
+    "teste-real": "npm run build && node scripts/teste-real.mjs",
+    "pacote": "npm run build && npm prune --omit=dev && npx -y @anthropic-ai/mcpb pack . mcp-jurisprudencia-tjto.mcpb && npm install"
+  },
+  "keywords": [
+    "mcp",
+    "claude",
+    "jurisprudencia",
+    "tjto",
+    "tocantins",
+    "direito"
+  ],
+  "license": "MIT",
+  "engines": {
+    "node": ">=18"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.2",
+    "cheerio": "^1.2.0",
+    "zod": "^3.25.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "typescript": "^5.6.0"
+  }
+}

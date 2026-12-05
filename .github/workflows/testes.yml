@@ -1,0 +1,30 @@
+name: Testes
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      teste_real:
+        description: "Também testar no portal real do TJTO?"
+        type: boolean
+        default: true
+jobs:
+  testes:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci
+      - run: npm test
+      - name: Teste no portal real
+        if: github.event_name == 'workflow_dispatch' && inputs.teste_real
+        run: npm run teste-real
+      - name: Guardar a página baixada
+        if: always() && github.event_name == 'workflow_dispatch'
+        uses: actions/upload-artifact@v4
+        with:
+          name: pagina-real
+          path: test/fixtures/real-resultados.html
+          if-no-files-found: ignore

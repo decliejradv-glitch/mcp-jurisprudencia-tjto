@@ -1,0 +1,174 @@
+#!/usr/bin/env node
+/**
+ * Servidor MCP "Jurisprudência TJTO".
+ * Ferramentas: buscar_jurisprudencia_tjto, obter_ementa_tjto, obter_inteiro_teor_tjto.
+ */
+import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
+import { z } from "zod";
+import { ClienteTJTO, ErroPortal, type Julgado, type ResultadoBusca } from "./tjto.js";
+
+const VERSAO = "0.1.0";
+const cliente = new ClienteTJTO();
+
+const server = new McpServer(
+  { name: "jurisprudencia-tjto", version: VERSAO },
+  {
+    instructions:
+      "Pesquisa no portal oficial de jurisprudência do Tribunal de Justiça do Tocantins (jurisprudencia.tjto.jus.br). " +
+      "Use buscar_jurisprudencia_tjto para encontrar julgados; depois obter_ementa_tjto (ementa e citação oficial) ou obter_inteiro_teor_tjto (texto completo) com o id de um resultado. " +
+      "Sempre cite o número do processo, o relator, a data e o link do julgado. Não invente julgados: cite só o que as ferramentas devolveram. " +
+      "O portal bloqueia temporariamente quem faz muitas buscas seguidas, então prefira poucas buscas bem formuladas.",
+  },
+);
+
+function resumir(texto: string, max: number): string {
+  return texto.length <= max ? texto : `${texto.slice(0, max).trimEnd()}… [ementa cortada; use obter_ementa_tjto para o texto completo]`;
+}
+
+function formatarJulgado(j: Julgado, n: number, maxEmenta: number): string {
+  const linhas = [`### ${n}. Processo ${j.processo || "(sem número)"}`];
+  const add = (rotulo: string, valor: string) => valor && linhas.push(`- **${rotulo}:** ${valor}`);
+  add("Classe", j.classe);
+  add("Tipo de julgamento", j.tipoJulgamento);
+  add("Relator(a)", j.relator);
+  add("Órgão julgador", j.orgaoJulgador);
+  add("Competência", j.competencia);
+  add("Assunto", j.assunto);
+  add("Data do julgamento", j.dataJulgamento);
+  add("Data de autuação", j.dataAutuacao);
+  for (const [k, v] of Object.entries(j.outrosCampos)) add(k, v);
+  add("Inteiro teor", j.linkInteiroTeor);
+  add("Processo no e-Proc", j.linkProcesso);
+  add("id (para obter ementa/inteiro teor)", j.id);
+  if (j.ementa) linhas.push("", `> ${resumir(j.ementa, maxEmenta).replace(/\n/g, "\n> ")}`);
+  return linhas.join("\n");
+}
+
+function formatarBusca(r: ResultadoBusca, maxEmenta: number): string {
+  if (!r.julgados.length) {
+    return `Nenhum julgado encontrado no portal do TJTO com esses critérios${r.total ? ` nesta página (total: ${r.total})` : ""}. Tente outros termos (o portal trata espaço como "OU"; use E para exigir todas as palavras e "aspas" para frase exata) ou outro tipo de documento.`;
+  }
+  const inicio = (r.pagina - 1) * r.porPagina + 1;
+  const fim = inicio + r.julgados.length - 1;
+  const totalPaginas = r.total ? Math.ceil(r.total / r.porPagina) : null;
+  const cabecalho =
+    `**${r.total ?? "?"} julgado(s) encontrado(s)** no portal do TJTO. Mostrando ${inicio} a ${fim}` +
+    (totalPaginas ? ` (página ${r.pagina} de ${totalPaginas}).` : ".");
+  return [cabecalho, "", ...r.julgados.map((j, i) => formatarJulgado(j, inicio + i, maxEmenta)), "", `Fonte: portal de jurisprudência do TJTO. Ver a busca no site (sem os filtros): ${r.linkConsulta}`].join("\n\n");
+}
+
+function erro(e: unknown) {
+  const msg = e instanceof ErroPortal ? e.message : `Erro inesperado: ${(e as Error)?.message ?? String(e)}`;
+  return { content: [{ type: "text" as const, text: msg }], isError: true };
+}
+
+server.registerTool(
+  "buscar_jurisprudencia_tjto",
+  {
+    title: "Buscar jurisprudência no TJTO",
+    description:
+      "Pesquisa acórdãos, decisões monocráticas ou sentenças no portal oficial de jurisprudência do TJ do Tocantins. " +
+      "Devolve, para cada julgado: número do processo, classe, relator, órgão julgador/competência, assunto, datas, trecho da ementa e links. " +
+      'Sintaxe do termo: espaço = OU; "E" exige todas as palavras (ex.: dano E moral E bancário); "NÃO" exclui; "aspas" para frase exata.',
+    inputSchema: {
+      termo: z.string().optional().describe('Palavras ou expressão a pesquisar. Ex.: "plano de saúde" E negativa E cobertura'),
+      tipo: z
+        .enum(["acordaos", "decisoes_monocraticas", "sentencas"])
+        .default("acordaos")
+        .describe("Tipo de documento. Padrão: acordaos."),
+      instancia: z.enum(["todas", "1", "2"]).default("todas").describe("Grau de jurisdição: 1, 2 ou todas (padrão)."),
+      data_inicio: z.string().optional().describe("Data inicial do julgamento (DD/MM/AAAA)."),
+      data_fim: z.string().optional().describe("Data final do julgamento (DD/MM/AAAA)."),
+      numero_processo: z.string().optional().describe("Número do processo (formato CNJ), para achar julgados de um processo específico."),
+      somente_ementa: z.boolean().default(false).describe("Se true, procura o termo só no texto da ementa (resultados mais precisos)."),
+      ordenacao: z.enum(["relevancia", "recentes", "antigos"]).default("relevancia").describe("Ordem dos resultados."),
+      pagina: z.number().int().min(1).default(1).describe("Página de resultados (começa em 1)."),
+      resultados_por_pagina: z.number().int().min(1).max(50).default(10).describe("Quantos julgados por página (1 a 50)."),
+      tamanho_maximo_ementa: z
+        .number()
+        .int()
+        .min(100)
+        .max(20000)
+        .default(1500)
+        .describe("Corta cada ementa nesse número de caracteres, para respostas mais enxutas."),
+    },
+    annotations: { readOnlyHint: true, openWorldHint: true, idempotentHint: true },
+  },
+  async (a) => {
+    try {
+      const r = await cliente.buscar({
+        termo: a.termo,
+        tipo: a.tipo,
+        instancia: a.instancia,
+        dataInicio: a.data_inicio,
+        dataFim: a.data_fim,
+        numeroProcesso: a.numero_processo,
+        somenteEmenta: a.somente_ementa,
+        ordenacao: a.ordenacao,
+        pagina: a.pagina,
+        porPagina: a.resultados_por_pagina,
+      });
+      return { content: [{ type: "text", text: formatarBusca(r, a.tamanho_maximo_ementa) }] };
+    } catch (e) {
+      return erro(e);
+    }
+  },
+);
+
+server.registerTool(
+  "obter_ementa_tjto",
+  {
+    title: "Obter ementa completa (TJTO)",
+    description: "Devolve a ementa completa e a citação oficial pronta (rodapé da ementa) de um julgado do TJTO, a partir do id que aparece na busca.",
+    inputSchema: { id: z.string().min(8).describe("O id do julgado, como aparece no resultado da busca.") },
+    annotations: { readOnlyHint: true, openWorldHint: true, idempotentHint: true },
+  },
+  async ({ id }) => {
+    try {
+      const r = await cliente.ementa(id.trim());
+      const partes = [
+        r.processo ? `**Processo:** ${r.processo}` : "",
+        "**Ementa:**",
+        r.ementa || "(o portal não trouxe texto de ementa para este documento)",
+        r.citacao ? `\n**Citação oficial:** ${r.citacao}` : "",
+        `\n**Inteiro teor:** https://jurisprudencia.tjto.jus.br/documento.php?uuid=${encodeURIComponent(id.trim())}`,
+      ];
+      return { content: [{ type: "text", text: partes.filter(Boolean).join("\n") }] };
+    } catch (e) {
+      return erro(e);
+    }
+  },
+);
+
+server.registerTool(
+  "obter_inteiro_teor_tjto",
+  {
+    title: "Obter inteiro teor (TJTO)",
+    description:
+      "Devolve o texto completo (relatório, voto e acórdão) de um julgado do TJTO, a partir do id da busca. Textos longos vêm em partes: use 'a_partir_de' para continuar a leitura.",
+    inputSchema: {
+      id: z.string().min(8).describe("O id do julgado, como aparece no resultado da busca."),
+      a_partir_de: z.number().int().min(0).default(0).describe("Posição (em caracteres) a partir da qual ler. Use o valor indicado no fim da parte anterior."),
+      tamanho: z.number().int().min(1000).max(100000).default(30000).describe("Quantos caracteres devolver nesta parte."),
+    },
+    annotations: { readOnlyHint: true, openWorldHint: true, idempotentHint: true },
+  },
+  async ({ id, a_partir_de, tamanho }) => {
+    try {
+      const texto = await cliente.inteiroTeor(id.trim());
+      const parte = texto.slice(a_partir_de, a_partir_de + tamanho);
+      const fim = a_partir_de + parte.length;
+      const rodape =
+        fim < texto.length
+          ? `\n\n[Parte de ${a_partir_de} a ${fim} de ${texto.length} caracteres. Para continuar, chame de novo com a_partir_de=${fim}.]`
+          : `\n\n[Fim do documento: ${texto.length} caracteres.]`;
+      const fonte = `Fonte: texto do portal do TJTO, https://jurisprudencia.tjto.jus.br/documento.php?uuid=${encodeURIComponent(id.trim())}\n\n`;
+      return { content: [{ type: "text", text: fonte + parte + rodape }] };
+    } catch (e) {
+      return erro(e);
+    }
+  },
+);
+
+await server.connect(new StdioServerTransport());

@@ -1,0 +1,107 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { lerResultados, montarFormulario, normalizarData, htmlParaTexto, ClienteTJTO } from "../dist/tjto.js";
+
+const fixture = (n) => readFileSync(new URL(`./fixtures/${n}`, import.meta.url), "utf8");
+
+test("lê os julgados da página de resultados", () => {
+  const r = lerResultados(fixture("resultados.html"), "acordaos");
+  assert.equal(r.total, 1234);
+  assert.equal(r.julgados.length, 2);
+  const j = r.julgados[0];
+  assert.equal(j.id, "a1b2c3d4-0000-1111-2222-333344445555");
+  assert.equal(j.processo, "0001234-56.2023.8.27.2729");
+  assert.equal(j.classe, "APELAÇÃO CÍVEL");
+  assert.equal(j.relator, "JOÃO DA SILVA");
+  assert.equal(j.competencia, "1ª TURMA DA 2ª CÂMARA CÍVEL");
+  assert.equal(j.dataJulgamento, "15/08/2023");
+  assert.match(j.ementa, /^EMENTA: APELAÇÃO CÍVEL\. DANO MORAL\. Negativação/);
+  assert.equal(j.linkInteiroTeor, "https://jurisprudencia.tjto.jus.br/documento.php?uuid=a1b2c3d4-0000-1111-2222-333344445555");
+  assert.match(j.linkProcesso, /eproc2\.tjto/);
+  const k = r.julgados[1];
+  assert.equal(k.id, "ffffeeee-0000-1111-2222-333344445555");
+  assert.equal(k.relator, "MARIA SOUZA");
+});
+
+test("usa a contagem da aba do tipo pedido", () => {
+  assert.equal(lerResultados(fixture("resultados.html"), "sentencas").total, 7);
+});
+
+test("busca vazia é reconhecida; página estranha não", () => {
+  const r = lerResultados(fixture("vazio.html"));
+  assert.equal(r.total, 0);
+  assert.equal(r.julgados.length, 0);
+  assert.equal(lerResultados("<html><body>Manutenção</body></html>"), null);
+});
+
+test("monta o formulário como o site", () => {
+  const f = montarFormulario({ termo: "dano moral", tipo: "sentencas", instancia: "1", dataInicio: "2024-01-05", pagina: 3, porPagina: 20, somenteEmenta: true, ordenacao: "recentes" });
+  assert.equal(f.get("q"), "dano moral");
+  assert.equal(f.get("type_minuta_selected"), "3");
+  assert.equal(f.get("tip_criterio_inst"), "1");
+  assert.equal(f.get("tip_criterio_data"), "DESC");
+  assert.equal(f.get("start"), "40");
+  assert.equal(f.get("rows"), "20");
+  assert.equal(f.get("tempo_julgados"), "pers");
+  assert.equal(f.get("dat_jul_ini"), "05/01/2024");
+  assert.equal(f.get("soementa"), "on");
+  const g = montarFormulario({ termo: "x" });
+  assert.equal(g.get("tempo_julgados"), "");
+  assert.equal(g.get("tip_criterio_inst"), "");
+  assert.equal(g.has("soementa"), false);
+});
+
+test("normaliza datas", () => {
+  assert.equal(normalizarData("5/1/2024"), "05/01/2024");
+  assert.equal(normalizarData("2024-12-31"), "31/12/2024");
+  assert.throws(() => normalizarData("ontem"));
+});
+
+test("html para texto", () => {
+  const t = htmlParaTexto("<html><head><style>x{}</style></head><body><p>Um</p><p>Dois<br>Três</p><script>1</script></body></html>");
+  assert.equal(t, "Um\nDois\nTrês");
+});
+
+function fakeFetch(respostas) {
+  const chamadas = [];
+  const f = async (url, init) => {
+    chamadas.push({ url, init });
+    const r = respostas.shift();
+    return new Response(r.body, { status: r.status ?? 200, headers: r.headers ?? { "content-type": "text/html; charset=utf-8" } });
+  };
+  f.chamadas = chamadas;
+  return f;
+}
+
+test("cliente: busca envia POST com user agent de navegador e usa cache", async () => {
+  const f = fakeFetch([{ body: fixture("resultados.html") }]);
+  const c = new ClienteTJTO(f);
+  const r1 = await c.buscar({ termo: "dano moral" });
+  const r2 = await c.buscar({ termo: "dano moral" });
+  assert.equal(r1.julgados.length, 2);
+  assert.deepEqual(r1, r2);
+  assert.equal(f.chamadas.length, 1);
+  assert.equal(f.chamadas[0].init.method, "POST");
+  assert.match(f.chamadas[0].url, /consulta\.php$/);
+  assert.match(f.chamadas[0].init.headers["User-Agent"], /Mozilla/);
+});
+
+test("cliente: avisa sobre verificação anti-robô", async () => {
+  const c = new ClienteTJTO(fakeFetch([{ body: "", status: 202 }]));
+  await assert.rejects(c.buscar({ termo: "x" }), /anti-robô/);
+});
+
+test("cliente: ementa em JSON e decodificação ISO-8859-1", async () => {
+  const json = JSON.stringify({ response: { docs: [{ ementa: "<p>EMENTA: Teste.</p>", rodape_ementa: "(TJTO, Apelação Cível, 0001, Rel. FULANO, julgado em 01/01/2024)" }] } });
+  const latin1 = Buffer.from("<html><body><p>" + "Acórdão ".repeat(40) + "</p></body></html>", "latin1");
+  const c = new ClienteTJTO(fakeFetch([
+    { body: json, headers: { "content-type": "application/json" } },
+    { body: latin1, headers: { "content-type": "text/html; charset=ISO-8859-1" } },
+  ]));
+  const e = await c.ementa("abc12345");
+  assert.equal(e.ementa, "EMENTA: Teste.");
+  assert.match(e.citacao, /Rel\. FULANO/);
+  const t = await c.inteiroTeor("abc12345");
+  assert.match(t, /^Acórdão Acórdão/);
+});

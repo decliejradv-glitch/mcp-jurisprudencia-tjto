@@ -1,0 +1,331 @@
+/**
+ * Cliente do portal de jurisprudência do TJTO (https://jurisprudencia.tjto.jus.br).
+ *
+ * O portal não tem API pública. A busca é um formulário (POST consulta.php) que
+ * devolve HTML; a ementa sai em JSON (ementa.php) e o inteiro teor em HTML
+ * (documento.php). O portal recusa (HTTP 403) quem não se apresenta como
+ * navegador e, depois de muitas buscas seguidas do mesmo endereço, pede uma
+ * verificação anti-robô (AWS WAF). Este cliente não tenta contornar essa
+ * verificação: ele espera entre pedidos, guarda respostas recentes e avisa.
+ */
+import * as cheerio from "cheerio";
+
+export const BASE = "https://jurisprudencia.tjto.jus.br";
+const USER_AGENT =
+  "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/139.0.0.0 Safari/537.36";
+const INTERVALO_MINIMO_MS = 1200;
+const VALIDADE_CACHE_MS = 10 * 60 * 1000;
+
+export type TipoDocumento = "acordaos" | "decisoes_monocraticas" | "sentencas";
+export type Instancia = "todas" | "1" | "2";
+export type Ordenacao = "relevancia" | "recentes" | "antigos";
+
+const TIPO_PARA_PORTAL: Record<TipoDocumento, string> = {
+  acordaos: "1",
+  decisoes_monocraticas: "2",
+  sentencas: "3",
+};
+const ORDENACAO_PARA_PORTAL: Record<Ordenacao, string> = {
+  relevancia: "RELEV",
+  recentes: "DESC",
+  antigos: "ASC",
+};
+
+export interface FiltrosBusca {
+  termo?: string;
+  tipo?: TipoDocumento;
+  instancia?: Instancia;
+  dataInicio?: string;
+  dataFim?: string;
+  numeroProcesso?: string;
+  somenteEmenta?: boolean;
+  ordenacao?: Ordenacao;
+  pagina?: number;
+  porPagina?: number;
+}
+
+export interface Julgado {
+  id: string;
+  processo: string;
+  classe: string;
+  tipoJulgamento: string;
+  assunto: string;
+  competencia: string;
+  relator: string;
+  orgaoJulgador: string;
+  dataAutuacao: string;
+  dataJulgamento: string;
+  ementa: string;
+  outrosCampos: Record<string, string>;
+  linkInteiroTeor: string;
+  linkProcesso: string;
+}
+
+export interface ResultadoBusca {
+  total: number | null;
+  pagina: number;
+  porPagina: number;
+  julgados: Julgado[];
+  linkConsulta: string;
+}
+
+export class ErroPortal extends Error {}
+
+/** Converte DD/MM/AAAA, DD-MM-AAAA ou AAAA-MM-DD para DD/MM/AAAA. */
+export function normalizarData(valor: string | undefined): string {
+  if (!valor) return "";
+  const v = valor.trim();
+  let m = v.match(/^(\d{1,2})[/.-](\d{1,2})[/.-](\d{4})$/);
+  if (m) return `${m[1].padStart(2, "0")}/${m[2].padStart(2, "0")}/${m[3]}`;
+  m = v.match(/^(\d{4})[/.-](\d{1,2})[/.-](\d{1,2})$/);
+  if (m) return `${m[3].padStart(2, "0")}/${m[2].padStart(2, "0")}/${m[1]}`;
+  throw new ErroPortal(`Data inválida: "${valor}". Use o formato DD/MM/AAAA.`);
+}
+
+/** Monta o corpo do formulário de busca, como o próprio site envia. */
+export function montarFormulario(f: FiltrosBusca): URLSearchParams {
+  const porPagina = Math.min(Math.max(f.porPagina ?? 10, 1), 50);
+  const pagina = Math.max(f.pagina ?? 1, 1);
+  const dataIni = normalizarData(f.dataInicio);
+  const dataFim = normalizarData(f.dataFim);
+  const form = new URLSearchParams({
+    start: String((pagina - 1) * porPagina),
+    rows: String(porPagina),
+    type_minuta_selected: TIPO_PARA_PORTAL[f.tipo ?? "acordaos"],
+    q: f.termo ?? "",
+    tip_criterio_inst: f.instancia && f.instancia !== "todas" ? f.instancia : "",
+    tip_criterio_data: ORDENACAO_PARA_PORTAL[f.ordenacao ?? "relevancia"],
+    numero_processo: f.numeroProcesso ?? "",
+    tempo_julgados: dataIni || dataFim ? "pers" : "",
+    dat_jul_ini: dataIni,
+    dat_jul_fim: dataFim,
+  });
+  if (f.somenteEmenta) form.set("soementa", "on");
+  return form;
+}
+
+const limpar = (s: string) => s.replace(/ /g, " ").replace(/[ \t]+/g, " ").replace(/\s*\n\s*/g, "\n").trim();
+
+/** Lê a página de resultados da busca. Devolve null se não for a página esperada. */
+export function lerResultados(html: string, tipo: TipoDocumento = "acordaos"): { total: number | null; julgados: Julgado[] } | null {
+  const $ = cheerio.load(html);
+  const painel = $(".panel-document").first();
+  if (!painel.length) return null;
+
+  let total: number | null = null;
+  const aba = $(`li[type_minuta="${TIPO_PARA_PORTAL[tipo]}"] .num_minuta`).first();
+  const textoTotal = aba.length ? aba.text() : (html.match(/\((\d[\d.]*)\s*resultados?\)/i)?.[0] ?? "");
+  const numero = textoTotal.match(/(\d[\d.]*)/);
+  if (numero) total = Number(numero[1].replace(/\./g, ""));
+
+  const julgados: Julgado[] = [];
+  painel.find(".container.align-self-center").each((_, el) => {
+    const card = $(el);
+    const id =
+      card.find("[data-id]").first().attr("data-id") ??
+      (card.find("[id^=content_]").first().attr("id") ?? "").replace(/^content_/, "");
+
+    const campos: Record<string, string> = {};
+    card.find("table tr").each((_, tr) => {
+      const tds = $(tr).find("td");
+      if (tds.length >= 2) {
+        const chave = limpar($(tds[0]).text()).replace(/:$/, "");
+        if (chave) campos[chave] = limpar($(tds[1]).text());
+      }
+    });
+
+    const rotuloProcesso = limpar(card.find(".label-processo").first().text());
+    const processo =
+      rotuloProcesso.match(/\d{7}-\d{2}\.\d{4}\.\d\.\d{2}\.\d{4}/)?.[0] ??
+      rotuloProcesso.match(/[\d.-]{10,}/)?.[0] ??
+      rotuloProcesso;
+
+    const ementaEl = id ? card.find(`#content_${id}`) : card.find(".content_ementa");
+    const ementa = limpar((ementaEl.length ? ementaEl : card.find(".content_ementa")).first().text());
+
+    const pegar = (...nomes: string[]) => {
+      for (const n of nomes) if (campos[n]) return campos[n];
+      return "";
+    };
+    const conhecidos = new Set([
+      "Classe", "Tipo Julgamento", "Assunto(s)", "Assunto", "Competência", "Relator", "Relatora",
+      "Órgão Julgador", "Orgão Julgador", "Data Autuação", "Data Julgamento",
+    ]);
+    const outrosCampos = Object.fromEntries(Object.entries(campos).filter(([k]) => !conhecidos.has(k)));
+
+    julgados.push({
+      id,
+      processo,
+      classe: pegar("Classe"),
+      tipoJulgamento: pegar("Tipo Julgamento"),
+      assunto: pegar("Assunto(s)", "Assunto"),
+      competencia: pegar("Competência"),
+      relator: pegar("Relator", "Relatora"),
+      orgaoJulgador: pegar("Órgão Julgador", "Orgão Julgador"),
+      dataAutuacao: pegar("Data Autuação"),
+      dataJulgamento: pegar("Data Julgamento"),
+      ementa,
+      outrosCampos,
+      linkInteiroTeor: id ? `${BASE}/documento.php?uuid=${encodeURIComponent(id)}` : "",
+      linkProcesso: card.find('a[href*="eproc"]').first().attr("href") ?? "",
+    });
+  });
+
+  if (!julgados.length && !$("#message_result_empty").length && total === null) return null;
+  return { total: total ?? julgados.length, julgados };
+}
+
+/** Converte o HTML do inteiro teor em texto corrido, mantendo parágrafos. */
+export function htmlParaTexto(html: string): string {
+  const $ = cheerio.load(html);
+  $("script, style, noscript, head").remove();
+  $("br").replaceWith("\n");
+  $("p, div, section, tr, li, h1, h2, h3, h4, h5, h6").each((_, el) => {
+    $(el).append("\n");
+  });
+  return limpar($("body").length ? $("body").text() : $.root().text()).replace(/\n{3,}/g, "\n\n");
+}
+
+function decodificar(buf: ArrayBuffer, contentType: string | null): string {
+  const charset = contentType?.match(/charset=([^;]+)/i)?.[1]?.trim().toLowerCase();
+  if (charset) {
+    try {
+      return new TextDecoder(charset).decode(buf);
+    } catch {
+      /* charset desconhecido: tenta abaixo */
+    }
+  }
+  const utf8 = new TextDecoder("utf-8").decode(buf);
+  return utf8.includes("�") ? new TextDecoder("iso-8859-1").decode(buf) : utf8;
+}
+
+export class ClienteTJTO {
+  private ultimoPedido = 0;
+  private cache = new Map<string, { quando: number; valor: unknown }>();
+
+  constructor(private readonly fetchFn: typeof fetch = fetch) {}
+
+  private async pedir(caminho: string, init: RequestInit = {}): Promise<string> {
+    const espera = this.ultimoPedido + INTERVALO_MINIMO_MS - Date.now();
+    if (espera > 0) await new Promise((r) => setTimeout(r, espera));
+    this.ultimoPedido = Date.now();
+
+    let resp: Response;
+    try {
+      resp = await this.fetchFn(`${BASE}/${caminho}`, {
+        ...init,
+        redirect: "follow",
+        signal: AbortSignal.timeout(60_000),
+        headers: {
+          "User-Agent": USER_AGENT,
+          Accept: "text/html,application/xhtml+xml,application/json;q=0.9,*/*;q=0.8",
+          "Accept-Language": "pt-BR,pt;q=0.9",
+          Referer: `${BASE}/`,
+          ...(init.headers ?? {}),
+        },
+      });
+    } catch (e) {
+      throw new ErroPortal(
+        `Não foi possível conectar ao portal do TJTO (${(e as Error).message}). Verifique a internet ou tente de novo em instantes.`,
+      );
+    }
+
+    if (
+      resp.status === 202 ||
+      resp.status === 405 ||
+      resp.headers.get("x-amzn-waf-action") ||
+      (resp.status === 403 && (await resp.clone().text()).toLowerCase().includes("captcha"))
+    ) {
+      throw new ErroPortal(
+        "O portal do TJTO pediu uma verificação anti-robô (isso acontece depois de muitas buscas seguidas). Aguarde uns 10 minutos e tente de novo, ou faça a busca direto em https://jurisprudencia.tjto.jus.br/.",
+      );
+    }
+    if (resp.status === 403) {
+      throw new ErroPortal(
+        "O portal do TJTO recusou o acesso (HTTP 403). Isso costuma acontecer quando o acesso parte de servidores fora do Brasil ou de redes bloqueadas pelo tribunal.",
+      );
+    }
+    if (!resp.ok) {
+      throw new ErroPortal(`O portal do TJTO respondeu com erro HTTP ${resp.status}. Tente de novo em alguns minutos.`);
+    }
+    return decodificar(await resp.arrayBuffer(), resp.headers.get("content-type"));
+  }
+
+  private emCache<T>(chave: string): T | undefined {
+    const item = this.cache.get(chave);
+    if (item && Date.now() - item.quando < VALIDADE_CACHE_MS) return item.valor as T;
+    return undefined;
+  }
+
+  private guardar(chave: string, valor: unknown) {
+    if (this.cache.size > 200) this.cache.delete(this.cache.keys().next().value as string);
+    this.cache.set(chave, { quando: Date.now(), valor });
+  }
+
+  async buscar(f: FiltrosBusca): Promise<ResultadoBusca> {
+    if (!f.termo?.trim() && !f.numeroProcesso?.trim()) {
+      throw new ErroPortal("Informe um termo de busca ou um número de processo.");
+    }
+    const form = montarFormulario(f);
+    const chave = `busca:${form.toString()}`;
+    const salvo = this.emCache<ResultadoBusca>(chave);
+    if (salvo) return salvo;
+
+    const html = await this.pedir("consulta.php", {
+      method: "POST",
+      body: form.toString(),
+      headers: { "Content-Type": "application/x-www-form-urlencoded; charset=UTF-8" },
+    });
+    const lido = lerResultados(html, f.tipo ?? "acordaos");
+    if (!lido) {
+      throw new ErroPortal(
+        "O portal do TJTO devolveu uma página diferente da lista de resultados (pode estar em manutenção ou ter mudado de formato). Tente de novo mais tarde.",
+      );
+    }
+    const resultado: ResultadoBusca = {
+      ...lido,
+      pagina: Math.max(f.pagina ?? 1, 1),
+      porPagina: Number(form.get("rows")),
+      linkConsulta: `${BASE}/consulta.php?q=${encodeURIComponent(f.termo ?? "")}`,
+    };
+    this.guardar(chave, resultado);
+    return resultado;
+  }
+
+  async ementa(id: string): Promise<{ ementa: string; citacao: string; processo: string; campos: Record<string, unknown> }> {
+    const chave = `ementa:${id}`;
+    const salvo = this.emCache<{ ementa: string; citacao: string; processo: string; campos: Record<string, unknown> }>(chave);
+    if (salvo) return salvo;
+    const texto = await this.pedir(`ementa.php?id=${encodeURIComponent(id)}`, { headers: { Accept: "application/json" } });
+    let json: { response?: { docs?: Record<string, unknown>[] } };
+    try {
+      json = JSON.parse(texto);
+    } catch {
+      throw new ErroPortal("O portal do TJTO não devolveu a ementa no formato esperado. Confira o identificador do julgado.");
+    }
+    const doc = json.response?.docs?.[0];
+    if (!doc) throw new ErroPortal(`Nenhum julgado encontrado com o identificador ${id}.`);
+    const str = (v: unknown) => (Array.isArray(v) ? v.join("\n") : v == null ? "" : String(v));
+    const resultado = {
+      ementa: htmlParaTexto(str(doc.ementa)),
+      citacao: htmlParaTexto(str(doc.rodape_ementa)),
+      processo: str(doc.num_processo ?? doc.numero_processo ?? doc.processo),
+      campos: doc,
+    };
+    this.guardar(chave, resultado);
+    return resultado;
+  }
+
+  async inteiroTeor(id: string): Promise<string> {
+    const chave = `teor:${id}`;
+    const salvo = this.emCache<string>(chave);
+    if (salvo) return salvo;
+    const html = await this.pedir(`documento.php?uuid=${encodeURIComponent(id)}`);
+    const texto = htmlParaTexto(html);
+    if (texto.length < 200) {
+      throw new ErroPortal(`O portal do TJTO não devolveu o inteiro teor do julgado ${id}. Confira o identificador.`);
+    }
+    this.guardar(chave, texto);
+    return texto;
+  }
+}
