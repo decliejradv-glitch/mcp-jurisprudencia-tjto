@@ -202,3 +202,19 @@ test("filtros do portal entram no formulário com o nome exato", () => {
   assert.equal(f.get("fq_classe[Recurso Inominado Cível]"), "on");
   assert.equal(f.get("fq_magistrado[CIRO ROSA DE OLIVEIRA]"), "on");
 });
+
+test("descreverFiltros: busca genérica diz que não há filtros", async () => {
+  const { descreverFiltros } = await import("../dist/filtros.js");
+  assert.equal(descreverFiltros({ tipo: "acordaos", instancia: "todas", somente_ementa: false }), "Tipo: acórdãos. Sem filtros: busca em todo o portal.");
+});
+
+test("descreverFiltros: lista cada filtro aplicado", async () => {
+  const { descreverFiltros } = await import("../dist/filtros.js");
+  const t = descreverFiltros({ tipo: "sentencas", instancia: "1", data_inicio: "01/01/2024", competencias: ["TURMAS RECURSAIS"], somente_ementa: true });
+  assert.match(t, /Tipo: sentenças/);
+  assert.match(t, /1º grau/);
+  assert.match(t, /de 01\/01\/2024/);
+  assert.match(t, /competência: TURMAS RECURSAIS/);
+  assert.match(t, /só na ementa/);
+  assert.match(t, /refaça a busca sem ele/);
+});

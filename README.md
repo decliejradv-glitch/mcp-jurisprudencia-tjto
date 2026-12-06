@@ -28,7 +28,7 @@ O Claude usa três ferramentas:
 
 | Ferramenta | Para quê |
 |---|---|
-| `buscar_jurisprudencia_tjto` | Busca por termo, com filtros: tipo (acórdãos, decisões monocráticas, sentenças), instância, período de julgamento, número do processo, busca só na ementa, ordem, página e os **filtros do próprio portal** (assunto, classe, competência, órgão julgador, relator/juiz). Devolve, numa única consulta, processo, classe, relator ou juiz, competência, assunto, datas, a **citação oficial** publicada pelo portal, a ementa e links. Opcionalmente traz as **contagens** da busca inteira (por ano, órgão, classe, assunto e relator) e tem um **modo resumo** para varrer muitos resultados. |
+| `buscar_jurisprudencia_tjto` | Busca por termo, com filtros: tipo (acórdãos, decisões monocráticas, sentenças), instância, período de julgamento, número do processo, busca só na ementa, ordem, página e os **filtros do próprio portal** (assunto, classe, competência, órgão julgador, relator/juiz). Devolve, numa única consulta, processo, classe, relator ou juiz, competência, assunto, datas, a **citação oficial** publicada pelo portal, a ementa e links. Opcionalmente traz as **contagens** da busca inteira (por ano, órgão, classe, assunto e relator) e tem um **modo resumo** para varrer muitos resultados. Os filtros só são usados quando você pede; cada resposta mostra no topo quais filtros foram aplicados (ou "Sem filtros: busca em todo o portal"). |
 | `obter_ementa_tjto` | Ementa completa e citação oficial de um julgado, para quando a ementa da busca vier cortada. O conector nunca monta citações: só repassa as publicadas pelo portal. |
 | `obter_inteiro_teor_tjto` | Texto completo do julgado (relatório, voto, acórdão), em partes se for longo. |
 

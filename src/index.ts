@@ -6,6 +6,7 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { z } from "zod";
+import { descreverFiltros } from "./filtros.js";
 import { resumir, resumoEmenta } from "./resumir.js";
 import { ClienteTJTO, ErroPortal, type Contagens, type Julgado, type ResultadoBusca } from "./tjto.js";
 
@@ -21,7 +22,8 @@ const server = new McpServer(
       "REGRA DE PRECISÃO: use somente informações oficiais devolvidas pelas ferramentas, exatamente como vieram do portal. Nunca monte, complete, corrija ou reformate citações. " +
       "Para citar um julgado, use apenas a 'Citação oficial' publicada pelo portal, transcrita literalmente. Ela já vem em cada resultado de buscar_jurisprudencia_tjto, então NÃO chame obter_ementa_tjto só para obter citações. Se um resultado vier sem citação oficial, diga isso claramente e apresente só os dados do portal, sem montar citação. " +
       "Não invente julgados, números, datas, relatores, valores ou teses: tudo o que afirmar sobre um julgado deve estar no texto devolvido pelas ferramentas. Ementas longas vêm com o começo e o final (dispositivo e valores) e um aviso de trecho omitido PELO CONECTOR, não pelo portal: nunca diga que o portal cortou a ementa. Se o trecho omitido for necessário, use obter_ementa_tjto ou aumente tamanho_maximo_ementa. " +
-      "O portal bloqueia por cerca de 10 minutos quem faz muitas consultas seguidas, e o conector limita as consultas a 4 a cada 2 minutos. Por isso: prefira uma busca bem formulada (com E, aspas, filtros e somente_ementa) a várias buscas parecidas; use obter_ementa_tjto só em último caso (ementa cortada que precise ser lida inteira); faça uma chamada por vez, nunca em paralelo. Se vier aviso de bloqueio ou de limite, não tente de novo: responda com o que já tem, deixando claro o que ficou sem citação oficial, e informe o horário para tentar outra vez.",
+      "O portal bloqueia por cerca de 10 minutos quem faz muitas consultas seguidas, e o conector limita as consultas a 4 a cada 2 minutos. Por isso: prefira uma busca bem formulada (com E e aspas) a várias buscas parecidas; use obter_ementa_tjto só em último caso (ementa cortada que precise ser lida inteira); faça uma chamada por vez, nunca em paralelo. Se vier aviso de bloqueio ou de limite, não tente de novo: responda com o que já tem, deixando claro o que ficou sem citação oficial, e informe o horário para tentar outra vez. " +
+      "FILTROS SÓ A PEDIDO: não restrinja a busca além do que a pessoa pediu. Use instância, datas, somente_ementa, assuntos, classes, competências, órgãos julgadores e magistrados apenas quando a pessoa pedir esse recorte (ex.: 'só da 2ª Turma Recursal', 'de 2024 para cá'). Num pedido genérico, busque em todo o portal, sem filtros. Se achar que um filtro ajudaria, sugira à pessoa em vez de aplicá-lo. Sempre informe à pessoa a linha de filtros aplicados que vem no topo do resultado.",
   },
 );
 
@@ -55,9 +57,9 @@ function formatarJulgado(j: Julgado, n: number, maxEmenta: number, modo: "comple
   return linhas.join("\n");
 }
 
-function formatarBusca(r: ResultadoBusca, maxEmenta: number, modo: "completo" | "resumo" = "completo"): string {
+function formatarBusca(r: ResultadoBusca, maxEmenta: number, modo: "completo" | "resumo" = "completo", filtros = ""): string {
   if (!r.julgados.length) {
-    return `Nenhum julgado encontrado no portal do TJTO com esses critérios${r.total ? ` nesta página (total: ${r.total})` : ""}. Tente outros termos (o portal trata espaço como "OU"; use E para exigir todas as palavras e "aspas" para frase exata) ou outro tipo de documento.`;
+    return `${filtros ? filtros + "\n\n" : ""}Nenhum julgado encontrado no portal do TJTO com esses critérios${r.total ? ` nesta página (total: ${r.total})` : ""}. Tente outros termos (o portal trata espaço como "OU"; use E para exigir todas as palavras e "aspas" para frase exata) ou outro tipo de documento.`;
   }
   const inicio = (r.pagina - 1) * r.porPagina + 1;
   const fim = inicio + r.julgados.length - 1;
@@ -66,7 +68,7 @@ function formatarBusca(r: ResultadoBusca, maxEmenta: number, modo: "completo" | 
     `**${r.total ?? "?"} julgado(s) encontrado(s)** no portal do TJTO. Mostrando ${inicio} a ${fim}` +
     (totalPaginas ? ` (página ${r.pagina} de ${totalPaginas}).` : ".") +
     (r.tempoMs != null ? ` Consulta ao portal: ${(r.tempoMs / 1000).toFixed(1)} s.` : " Resultado reaproveitado de uma consulta recente (sem nova consulta ao portal).");
-  return [cabecalho, "", ...r.julgados.map((j, i) => formatarJulgado(j, inicio + i, maxEmenta, modo)), "", `Fonte: portal de jurisprudência do TJTO. Ver a busca no site (sem os filtros): ${r.linkConsulta}`].join("\n\n");
+  return [cabecalho + (filtros ? `\n${filtros}` : ""), "", ...r.julgados.map((j, i) => formatarJulgado(j, inicio + i, maxEmenta, modo)), "", `Fonte: portal de jurisprudência do TJTO. Ver a busca no site (sem os filtros): ${r.linkConsulta}`].join("\n\n");
 }
 
 function formatarContagens(c: Contagens): string {
@@ -95,6 +97,7 @@ server.registerTool(
       "Devolve, para cada julgado, numa única consulta: número do processo, classe, relator, competência, assunto, datas, a CITAÇÃO OFICIAL publicada pelo portal, a ementa e links. " +
       'Sintaxe do termo: espaço = OU; "E" exige todas as palavras (ex.: dano E moral E bancário); "NÃO" exclui; "aspas" para frase exata. ' +
       'Atenção: é busca por texto e não entende negação nem sentido; "in re ipsa" também traz julgados que dizem que o dano NÃO é in re ipsa. Leia a ementa antes de classificar um julgado. ' +
+      'Filtros (instância, datas, somente_ementa, assuntos, classes, competências, órgãos, magistrados) só quando a pessoa pedir esse recorte; num pedido genérico, não use nenhum. ' +
       'Use modo "resumo" para varrer muitos resultados com respostas curtas (cabeçalho e parte final da ementa, com a citação oficial).',
     inputSchema: {
       termo: z.string().optional().describe('Palavras ou expressão a pesquisar. Ex.: "plano de saúde" E negativa E cobertura'),
@@ -106,7 +109,7 @@ server.registerTool(
       data_inicio: z.string().optional().describe("Data inicial do julgamento (DD/MM/AAAA)."),
       data_fim: z.string().optional().describe("Data final do julgamento (DD/MM/AAAA)."),
       numero_processo: z.string().optional().describe("Número do processo (formato CNJ), para achar julgados de um processo específico."),
-      somente_ementa: z.boolean().default(false).describe("Se true, procura o termo só no texto da ementa (resultados mais precisos)."),
+      somente_ementa: z.boolean().default(false).describe("Se true, procura o termo só no texto da ementa. Use só se a pessoa pedir."),
       ordenacao: z.enum(["relevancia", "recentes", "antigos"]).default("relevancia").describe("Ordem dos resultados."),
       pagina: z.number().int().min(1).default(1).describe("Página de resultados (começa em 1)."),
       resultados_por_pagina: z.number().int().min(1).max(20).default(10).describe("Quantos julgados por página (1 a 20)."),
@@ -152,7 +155,7 @@ server.registerTool(
         orgaosJulgadores: a.orgaos_julgadores,
         magistrados: a.magistrados,
       });
-      let texto = formatarBusca(r, a.tamanho_maximo_ementa, a.modo);
+      let texto = formatarBusca(r, a.tamanho_maximo_ementa, a.modo, descreverFiltros(a));
       if (a.contagens) texto += "\n\n" + formatarContagens(r.contagens);
       return { content: [{ type: "text", text: texto }] };
     } catch (e) {
