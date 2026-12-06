@@ -8,7 +8,7 @@ import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js"
 import { z } from "zod";
 import { ClienteTJTO, ErroPortal, type Julgado, type ResultadoBusca } from "./tjto.js";
 
-const VERSAO = "0.2.1";
+const VERSAO = "0.3.0";
 const cliente = new ClienteTJTO();
 
 const server = new McpServer(
@@ -16,11 +16,11 @@ const server = new McpServer(
   {
     instructions:
       "Pesquisa no portal oficial de jurisprudência do Tribunal de Justiça do Tocantins (jurisprudencia.tjto.jus.br). " +
-      "Use buscar_jurisprudencia_tjto para encontrar julgados; depois obter_ementa_tjto (ementa e citação oficial) ou obter_inteiro_teor_tjto (texto completo) com o id de um resultado. " +
+      "Use buscar_jurisprudencia_tjto para encontrar julgados; a busca já traz a citação oficial e a ementa de cada julgado; obter_inteiro_teor_tjto traz o texto completo e obter_ementa_tjto, a ementa inteira quando ela vier cortada. " +
       "REGRA DE PRECISÃO: use somente informações oficiais devolvidas pelas ferramentas, exatamente como vieram do portal. Nunca monte, complete, corrija ou reformate citações. " +
-      "Para citar um julgado, use apenas a 'Citação oficial' devolvida por obter_ementa_tjto, transcrita literalmente. Se a citação oficial não tiver sido obtida (por bloqueio, erro ou porque o portal não a traz), diga isso claramente e apresente só os dados que vieram do portal, sem montar citação. " +
-      "Não invente julgados, números, datas, relatores, valores ou teses: tudo o que afirmar sobre um julgado deve estar no texto devolvido pelas ferramentas. Se o trecho da ementa da busca estiver cortado, diga isso ou obtenha a íntegra com obter_ementa_tjto. " +
-      "O portal bloqueia por cerca de 10 minutos quem faz muitas consultas seguidas, e o conector limita as consultas a 4 a cada 2 minutos. Por isso: prefira uma busca bem formulada (com E, aspas, filtros e somente_ementa) a várias buscas parecidas; chame obter_ementa_tjto só para os julgados que o usuário realmente vai usar; faça uma chamada por vez, nunca em paralelo. Se vier aviso de bloqueio ou de limite, não tente de novo: responda com o que já tem, deixando claro o que ficou sem citação oficial, e informe o horário para tentar outra vez.",
+      "Para citar um julgado, use apenas a 'Citação oficial' publicada pelo portal, transcrita literalmente. Ela já vem em cada resultado de buscar_jurisprudencia_tjto, então NÃO chame obter_ementa_tjto só para obter citações. Se um resultado vier sem citação oficial, diga isso claramente e apresente só os dados do portal, sem montar citação. " +
+      "Não invente julgados, números, datas, relatores, valores ou teses: tudo o que afirmar sobre um julgado deve estar no texto devolvido pelas ferramentas. Se a ementa da busca estiver cortada e a íntegra for necessária, aumente tamanho_maximo_ementa ou use obter_ementa_tjto. " +
+      "O portal bloqueia por cerca de 10 minutos quem faz muitas consultas seguidas, e o conector limita as consultas a 4 a cada 2 minutos. Por isso: prefira uma busca bem formulada (com E, aspas, filtros e somente_ementa) a várias buscas parecidas; use obter_ementa_tjto só em último caso (ementa cortada que precise ser lida inteira); faça uma chamada por vez, nunca em paralelo. Se vier aviso de bloqueio ou de limite, não tente de novo: responda com o que já tem, deixando claro o que ficou sem citação oficial, e informe o horário para tentar outra vez.",
   },
 );
 
@@ -45,7 +45,12 @@ function formatarJulgado(j: Julgado, n: number, maxEmenta: number): string {
   add("Inteiro teor", j.linkInteiroTeor);
   add("Processo no e-Proc", j.linkProcesso);
   add("id (para obter ementa/inteiro teor)", j.id);
-  if (j.ementa) linhas.push("", "Ementa, como exibida na lista de resultados do portal:", `> ${resumir(j.ementa, maxEmenta).replace(/\n/g, "\n> ")}`);
+  linhas.push(
+    j.citacaoOficial
+      ? `- **Citação oficial (publicada pelo portal, transcrever literalmente):** ${j.citacaoOficial}`
+      : "- **Citação oficial:** o portal não publicou citação para este documento (comum em sentenças e decisões monocráticas). Não monte uma.",
+  );
+  if (j.ementa) linhas.push("", "Ementa, como publicada no portal:", `> ${resumir(j.ementa, maxEmenta).replace(/\n/g, "\n> ")}`);
   return linhas.join("\n");
 }
 
@@ -73,7 +78,7 @@ server.registerTool(
     title: "Buscar jurisprudência no TJTO",
     description:
       "Pesquisa acórdãos, decisões monocráticas ou sentenças no portal oficial de jurisprudência do TJ do Tocantins. " +
-      "Devolve, para cada julgado: número do processo, classe, relator, órgão julgador/competência, assunto, datas, trecho da ementa e links. " +
+      "Devolve, para cada julgado, numa única consulta: número do processo, classe, relator, competência, assunto, datas, a CITAÇÃO OFICIAL publicada pelo portal, a ementa e links. " +
       'Sintaxe do termo: espaço = OU; "E" exige todas as palavras (ex.: dano E moral E bancário); "NÃO" exclui; "aspas" para frase exata.',
     inputSchema: {
       termo: z.string().optional().describe('Palavras ou expressão a pesquisar. Ex.: "plano de saúde" E negativa E cobertura'),
@@ -125,8 +130,8 @@ server.registerTool(
   {
     title: "Obter ementa completa (TJTO)",
     description:
-      "Devolve a ementa completa e a citação oficial (rodapé da ementa, com data de juntada), exatamente como o portal do TJTO as publica, a partir do id da busca. " +
-      "É a única fonte de citação: use-a para cada julgado que for citado, uma chamada por vez.",
+      "Devolve a ementa completa e a citação oficial de um julgado do TJTO, exatamente como o portal as publica, a partir do id da busca. " +
+      "A busca já traz a citação oficial de cada resultado; use esta ferramenta só quando a ementa da busca vier cortada e for preciso lê-la inteira.",
     inputSchema: { id: z.string().min(8).describe("O id do julgado, como aparece no resultado da busca.") },
     annotations: { readOnlyHint: true, openWorldHint: true, idempotentHint: true },
   },

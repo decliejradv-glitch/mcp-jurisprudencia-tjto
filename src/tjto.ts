@@ -71,6 +71,8 @@ export interface Julgado {
   dataAutuacao: string;
   dataJulgamento: string;
   ementa: string;
+  /** Citação oficial exatamente como o portal a publica no fim da ementa; vazia se não houver. */
+  citacaoOficial: string;
   outrosCampos: Record<string, string>;
   linkInteiroTeor: string;
   linkProcesso: string;
@@ -173,7 +175,20 @@ export function lerResultados(html: string, tipo: TipoDocumento = "acordaos"): {
       rotuloProcesso;
 
     const ementaEl = id ? card.find(`#content_${id}`) : card.find(".content_ementa");
-    const ementa = limpar((ementaEl.length ? ementaEl : card.find(".content_ementa")).first().text());
+    const caixa = (ementaEl.length ? ementaEl : card.find(".content_ementa")).first();
+    // O portal publica a citação oficial no fim da ementa, em negrito:
+    // <b>(TJTO , Classe, número, Rel. NOME , julgado em ..., juntado aos autos em ...)</b>.
+    // Ela é separada da ementa e repassada sem nenhuma alteração além de espaços.
+    let citacaoOficial = "";
+    caixa.find("b, strong").each((_, b) => {
+      const t = limpar($(b).text());
+      if (/^\(TJTO\b[\s\S]*\)$/.test(t)) {
+        citacaoOficial = t;
+        $(b).remove();
+      }
+    });
+    caixa.find("br").replaceWith("\n");
+    const ementa = limpar(caixa.text());
 
     const pegar = (...nomes: string[]) => {
       for (const n of nomes) if (campos[n]) return campos[n];
@@ -197,6 +212,7 @@ export function lerResultados(html: string, tipo: TipoDocumento = "acordaos"): {
       dataAutuacao: pegar("Data Autuação"),
       dataJulgamento: pegar("Data Julgamento"),
       ementa,
+      citacaoOficial,
       outrosCampos,
       linkInteiroTeor: id ? `${BASE}/documento.php?uuid=${encodeURIComponent(id)}` : "",
       linkProcesso: card.find('a[href*="eproc"]').first().attr("href") ?? "",

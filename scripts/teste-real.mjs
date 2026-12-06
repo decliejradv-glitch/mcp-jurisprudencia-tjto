@@ -26,7 +26,13 @@ if (!lido) {
   process.exit(1);
 }
 console.log(`Total: ${lido.total}; nesta página: ${lido.julgados.length}`);
-for (const j of lido.julgados) console.log(`- ${j.processo} | ${j.classe} | ${j.relator} | ${j.dataJulgamento} | id ${j.id}`);
+for (const j of lido.julgados) console.log(`- ${j.processo} | ${j.classe} | ${j.relator} | ${j.dataJulgamento} | id ${j.id}\n  citação: ${j.citacaoOficial || "(sem citação)"}`);
+const comCitacao = lido.julgados.filter((j) => j.citacaoOficial).length;
+console.log(`Citações oficiais vindas na própria busca: ${comCitacao} de ${lido.julgados.length}`);
+if (comCitacao === 0) {
+  console.error("FALHOU: nenhuma citação oficial encontrada na página de resultados.");
+  process.exit(1);
+}
 const primeiro = lido.julgados[0];
 console.log("\nCampos do 1º resultado:", JSON.stringify({ ...primeiro, ementa: primeiro?.ementa.slice(0, 150) }, null, 1));
 console.log("Tamanho das ementas na lista:", lido.julgados.map((j) => j.ementa.length).join(", "));
@@ -38,7 +44,13 @@ const c = new ClienteTJTO(fetch, 100);
 const pausa = (s) => new Promise((r) => setTimeout(r, s * 1000));
 const e = await c.ementa(primeiro.id);
 console.log(`\nEmenta (${e.ementa.length} caracteres): ${e.ementa.slice(0, 300)}...`);
-console.log(`Citação: ${e.citacao}`);
+console.log(`Citação (ementa.php): ${e.citacao}`);
+const igual = e.citacao.replace(/\s+/g, " ") === primeiro.citacaoOficial.replace(/\s+/g, " ");
+console.log(`Citação da busca = citação da ementa.php? ${igual ? "SIM" : "NÃO"}`);
+if (!igual) {
+  console.error("FALHOU: a citação da busca difere da citação da ementa.php.");
+  process.exit(1);
+}
 const t = await c.inteiroTeor(primeiro.id);
 console.log(`\nInteiro teor: ${t.length} caracteres. Início: ${t.slice(0, 200)}...`);
 

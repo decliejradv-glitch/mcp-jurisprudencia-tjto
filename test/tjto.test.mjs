@@ -17,6 +17,10 @@ test("lê os julgados da página de resultados", () => {
   assert.equal(j.competencia, "1ª TURMA DA 2ª CÂMARA CÍVEL");
   assert.equal(j.dataJulgamento, "15/08/2023");
   assert.match(j.ementa, /^EMENTA: APELAÇÃO CÍVEL\. DANO MORAL\. Negativação/);
+  assert.match(j.ementa, /provido\.\nI\. CASO EM EXAME$/);
+  assert.doesNotMatch(j.ementa, /juntado aos autos/);
+  assert.equal(j.citacaoOficial, "(TJTO , Apelação Cível, 0001234-56.2023.8.27.2729, Rel. JOÃO DA SILVA , julgado em 15/08/2023, juntado aos autos em 20/08/2023 10:00:00)");
+  assert.equal(r.julgados[1].citacaoOficial, "");
   assert.equal(j.linkInteiroTeor, "https://jurisprudencia.tjto.jus.br/documento.php?uuid=a1b2c3d4-0000-1111-2222-333344445555");
   assert.match(j.linkProcesso, /eproc2\.tjto/);
   const k = r.julgados[1];
