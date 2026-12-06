@@ -236,7 +236,7 @@ test("lembrete separa fatos de fora do portal e análise do Claude", async () =>
 import { verificarCitacao, normalizarTrecho, formatarVerificacao } from "../dist/verificar.js";
 import { formatarBusca } from "../dist/formatar.js";
 import { lerConfig, PADRAO } from "../dist/config.js";
-import { ErroPrazo, periodoEfetivo } from "../dist/tjto.js";
+import { ErroPrazo, periodoEfetivo, lerContagens as lerContagensReal } from "../dist/tjto.js";
 import { SINTAXE_PORTAL, descreverFiltros as descrever, LEMBRETE_RESPOSTA as LEMBRETE } from "../dist/filtros.js";
 
 const ID = "a1b2c3d4-0000-1111-2222-333344445555";
@@ -363,4 +363,61 @@ test("todas as ferramentas têm título e anotações de leitura", () => {
   assert.deepEqual(nomes, ["buscar_jurisprudencia_tjto", "obter_ementa_tjto", "obter_inteiro_teor_tjto", "verificar_citacao_tjto"]);
   assert.equal((index.match(/readOnlyHint: true, openWorldHint: true, idempotentHint: true/g) ?? []).length, 4);
   assert.equal((index.match(/title: "/g) ?? []).length, 4);
+});
+
+// ---------- Respostas reais do portal (salvas pelo teste real de 06/12/2026) ----------
+const bruto = (nome) => readFileSync(new URL(`./fixtures/${nome}`, import.meta.url));
+const ID_REAL = "a5f78d81fb4d50919df7581c1d20ff1c";
+
+test("portal real: lê os 5 julgados, todas as citações oficiais e as contagens", () => {
+  const html = bruto("portal-resultados.html").toString("utf8");
+  const r = lerResultados(html);
+  assert.equal(r.julgados.length, 5);
+  assert.equal(r.total, 6541);
+  assert.ok(r.julgados.every((j) => /^\(TJTO , .*juntado aos autos em .*\)$/.test(j.citacaoOficial)));
+  assert.ok(r.julgados.every((j) => !j.ementa.includes("(TJTO ,")), "a citação sai da ementa");
+  const j = r.julgados[0];
+  assert.equal(j.id, ID_REAL);
+  assert.equal(j.processo, "0027636-98.2025.8.27.2729");
+  assert.equal(j.relator, "ADOLFO AMARO MENDES");
+  assert.ok(Object.keys(lerContagensReal(html)).length >= 5);
+});
+
+test("portal real: ementa.php e documento.php (ISO-8859-1), com a mesma citação da busca", async () => {
+  const c = new ClienteTJTO(fakeFetch([
+    { body: bruto("portal-ementa.json"), headers: { "content-type": "application/json; charset=UTF-8" } },
+    { body: bruto("portal-documento.html"), headers: { "content-type": "text/html; charset=ISO-8859-1" } },
+  ]), rapido);
+  const e = await c.ementa(ID_REAL);
+  const busca = lerResultados(bruto("portal-resultados.html").toString("utf8")).julgados[0];
+  assert.equal(e.citacao.replace(/\s+/g, " "), busca.citacaoOficial.replace(/\s+/g, " "));
+  const t = await c.inteiroTeor(ID_REAL);
+  assert.ok(t.length > 5000);
+  assert.doesNotMatch(t, /�/);
+});
+
+test("portal real: verificar acha na ementa e, para trecho do voto, no inteiro teor", async () => {
+  const f = fakeFetch([
+    { body: bruto("portal-resultados.html") },
+    { body: bruto("portal-documento.html"), headers: { "content-type": "text/html; charset=ISO-8859-1" } },
+  ]);
+  const c = new ClienteTJTO(f, rapido);
+  const busca = await c.buscar({ termo: "dano moral E negativação", porPagina: 5 });
+  const ementa = busca.julgados[0].ementa.replace(/\s+/g, " ");
+  const r1 = await verificarCitacao(c, ID_REAL, ementa.slice(100, 220));
+  assert.equal(r1.valido, "sim");
+  assert.equal(f.chamadas.length, 1);
+  // um trecho que está no inteiro teor e não na ementa
+  const { htmlParaTexto: h } = await import("../dist/tjto.js");
+  const teor = h(new TextDecoder("iso-8859-1").decode(bruto("portal-documento.html"))).replace(/\s+/g, " ");
+  const normal = (s) => normalizarTrecho(s);
+  let trecho = "";
+  for (let i = 2000; i < teor.length - 200 && !trecho; i += 500) {
+    const cand = teor.slice(i, i + 120).replace(/^\S*\s/, "").replace(/\s\S*$/, "");
+    if (!normal(busca.julgados[0].ementa).includes(normal(cand))) trecho = cand;
+  }
+  const r2 = await verificarCitacao(c, ID_REAL, trecho);
+  assert.equal(r2.valido, "sim");
+  assert.equal(r2.campo, "inteiro teor");
+  assert.equal(f.chamadas.length, 2);
 });
