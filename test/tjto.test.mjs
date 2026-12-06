@@ -163,3 +163,13 @@ test("cliente: orçamento de consultas avisa antes de estourar", async () => {
   await assert.rejects(c.ementa("id-3aaaaaaa"), /limita as consultas a 2 a cada 2 minutos/);
   assert.equal(f.chamadas.length, 2);
 });
+
+test("resumir mantém começo e final da ementa e diz que o conector cortou", async () => {
+  const { resumir } = await import("../dist/resumir.js");
+  const t = "A".repeat(3000) + "MEIO".repeat(1000) + "DISPOSITIVO: R$ 4.000,00";
+  const r = resumir(t, 1000);
+  assert.ok(r.startsWith("AAA"));
+  assert.ok(r.endsWith("DISPOSITIVO: R$ 4.000,00"));
+  assert.match(r, /omitidos pelo conector/);
+  assert.equal(resumir("curta", 1000), "curta");
+});

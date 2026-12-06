@@ -6,6 +6,7 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { z } from "zod";
+import { resumir } from "./resumir.js";
 import { ClienteTJTO, ErroPortal, type Julgado, type ResultadoBusca } from "./tjto.js";
 
 const VERSAO = "0.3.0";
@@ -19,16 +20,13 @@ const server = new McpServer(
       "Use buscar_jurisprudencia_tjto para encontrar julgados; a busca já traz a citação oficial e a ementa de cada julgado; obter_inteiro_teor_tjto traz o texto completo e obter_ementa_tjto, a ementa inteira quando ela vier cortada. " +
       "REGRA DE PRECISÃO: use somente informações oficiais devolvidas pelas ferramentas, exatamente como vieram do portal. Nunca monte, complete, corrija ou reformate citações. " +
       "Para citar um julgado, use apenas a 'Citação oficial' publicada pelo portal, transcrita literalmente. Ela já vem em cada resultado de buscar_jurisprudencia_tjto, então NÃO chame obter_ementa_tjto só para obter citações. Se um resultado vier sem citação oficial, diga isso claramente e apresente só os dados do portal, sem montar citação. " +
-      "Não invente julgados, números, datas, relatores, valores ou teses: tudo o que afirmar sobre um julgado deve estar no texto devolvido pelas ferramentas. Se a ementa da busca estiver cortada e a íntegra for necessária, aumente tamanho_maximo_ementa ou use obter_ementa_tjto. " +
+      "Não invente julgados, números, datas, relatores, valores ou teses: tudo o que afirmar sobre um julgado deve estar no texto devolvido pelas ferramentas. Ementas longas vêm com o começo e o final (dispositivo e valores) e um aviso de trecho omitido PELO CONECTOR, não pelo portal: nunca diga que o portal cortou a ementa. Se o trecho omitido for necessário, use obter_ementa_tjto ou aumente tamanho_maximo_ementa. " +
       "O portal bloqueia por cerca de 10 minutos quem faz muitas consultas seguidas, e o conector limita as consultas a 4 a cada 2 minutos. Por isso: prefira uma busca bem formulada (com E, aspas, filtros e somente_ementa) a várias buscas parecidas; use obter_ementa_tjto só em último caso (ementa cortada que precise ser lida inteira); faça uma chamada por vez, nunca em paralelo. Se vier aviso de bloqueio ou de limite, não tente de novo: responda com o que já tem, deixando claro o que ficou sem citação oficial, e informe o horário para tentar outra vez.",
   },
 );
 
 const LIMITE_EMENTA = 15000;
 
-function resumir(texto: string, max: number): string {
-  return texto.length <= max ? texto : `${texto.slice(0, max).trimEnd()}… [ementa cortada; use obter_ementa_tjto para o texto completo]`;
-}
 
 function formatarJulgado(j: Julgado, n: number, maxEmenta: number): string {
   const linhas = [`### ${n}. Processo ${j.processo || "(sem número)"}`];
@@ -99,8 +97,8 @@ server.registerTool(
         .int()
         .min(100)
         .max(8000)
-        .default(3000)
-        .describe("Corta cada ementa nesse número de caracteres. A maioria das ementas cabe em 3000; aumente em vez de chamar obter_ementa_tjto para cada julgado."),
+        .default(4000)
+        .describe("Tamanho máximo de cada ementa. Ementas maiores vêm com o começo e o final (dispositivo e valores), e o meio omitido com aviso."),
     },
     annotations: { readOnlyHint: true, openWorldHint: true, idempotentHint: true },
   },
