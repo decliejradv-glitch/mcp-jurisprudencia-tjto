@@ -84,7 +84,9 @@ test("cliente: busca envia POST com user agent de navegador e usa cache", async 
   const r1 = await c.buscar({ termo: "dano moral" });
   const r2 = await c.buscar({ termo: "dano moral" });
   assert.equal(r1.julgados.length, 2);
-  assert.deepEqual(r1, r2);
+  assert.deepEqual(r1.julgados, r2.julgados);
+  assert.ok(typeof r1.tempoMs === "number");
+  assert.equal(r2.tempoMs, undefined);
   assert.equal(f.chamadas.length, 1);
   assert.equal(f.chamadas[0].init.method, "POST");
   assert.match(f.chamadas[0].url, /consulta\.php$/);
@@ -172,4 +174,14 @@ test("resumir mantém começo e final da ementa e diz que o conector cortou", as
   assert.ok(r.endsWith("DISPOSITIVO: R$ 4.000,00"));
   assert.match(r, /omitidos pelo conector/);
   assert.equal(resumir("curta", 1000), "curta");
+});
+
+test("resumoEmenta pega cabeçalho e dispositivo", async () => {
+  const { resumoEmenta } = await import("../dist/resumir.js");
+  const t = "EMENTA. DIREITO DO CONSUMIDOR. ATRASO DE VOO.\nI. CASO EM EXAME\n" + "x ".repeat(2000) + "\nIV. DISPOSITIVO E TESE\n6. Recurso parcialmente provido para reduzir a indenização a R$ 4.000,00.";
+  const r = resumoEmenta(t);
+  assert.ok(r.startsWith("EMENTA. DIREITO DO CONSUMIDOR. ATRASO DE VOO."));
+  assert.match(r, /IV\. DISPOSITIVO E TESE\n6\. Recurso parcialmente provido para reduzir a indenização a R\$ 4\.000,00\.$/);
+  assert.match(r, /omitido pelo conector/);
+  assert.ok(r.length < 1000);
 });

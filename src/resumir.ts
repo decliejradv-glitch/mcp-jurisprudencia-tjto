@@ -13,3 +13,17 @@ export function resumir(texto: string, max: number): string {
     texto.slice(texto.length - fim).trimStart()
   );
 }
+
+/**
+ * Versão curta da ementa para o modo "resumo": o cabeçalho (verbetes) e a parte
+ * final (dispositivo, tese, valores). Só recorta o texto publicado; não reescreve.
+ */
+export function resumoEmenta(texto: string, maxFinal = 1500): string {
+  const linhas = texto.split("\n").map((l) => l.trim()).filter(Boolean);
+  const cabecalho = (linhas[0] ?? "").slice(0, 1200);
+  const marcador = texto.search(/\n\s*(IV\s*[.\-–]\s*)?(DISPOSITIVO|TESE)\b|\bIV\s*[.\-–]\s*DISPOSITIVO/i);
+  let final = marcador >= 0 ? texto.slice(marcador).trim() : texto.slice(Math.max(0, texto.length - 800)).trim();
+  if (final.length > maxFinal) final = `${final.slice(0, maxFinal).trimEnd()} […]`;
+  if (!final || texto.indexOf(final) <= cabecalho.length) return resumir(texto, 1200 + maxFinal);
+  return `${cabecalho}\n[… trecho omitido pelo conector no modo resumo …]\n${final}`;
+}

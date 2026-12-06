@@ -6,7 +6,7 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { z } from "zod";
-import { resumir } from "./resumir.js";
+import { resumir, resumoEmenta } from "./resumir.js";
 import { ClienteTJTO, ErroPortal, type Julgado, type ResultadoBusca } from "./tjto.js";
 
 const VERSAO = "0.3.0";
@@ -28,7 +28,7 @@ const server = new McpServer(
 const LIMITE_EMENTA = 15000;
 
 
-function formatarJulgado(j: Julgado, n: number, maxEmenta: number): string {
+function formatarJulgado(j: Julgado, n: number, maxEmenta: number, modo: "completo" | "resumo" = "completo"): string {
   const linhas = [`### ${n}. Processo ${j.processo || "(sem número)"}`];
   const add = (rotulo: string, valor: string) => valor && linhas.push(`- **${rotulo}:** ${valor}`);
   add("Classe", j.classe);
@@ -48,11 +48,14 @@ function formatarJulgado(j: Julgado, n: number, maxEmenta: number): string {
       ? `- **Citação oficial (publicada pelo portal, transcrever literalmente):** ${j.citacaoOficial}`
       : "- **Citação oficial:** o portal não publicou citação para este documento (comum em sentenças e decisões monocráticas). Não monte uma.",
   );
-  if (j.ementa) linhas.push("", "Ementa, como publicada no portal:", `> ${resumir(j.ementa, maxEmenta).replace(/\n/g, "\n> ")}`);
+  if (j.ementa) {
+    const texto = modo === "resumo" ? resumoEmenta(j.ementa) : resumir(j.ementa, maxEmenta);
+    linhas.push("", modo === "resumo" ? "Ementa (cabeçalho e parte final, como publicadas no portal):" : "Ementa, como publicada no portal:", `> ${texto.replace(/\n/g, "\n> ")}`);
+  }
   return linhas.join("\n");
 }
 
-function formatarBusca(r: ResultadoBusca, maxEmenta: number): string {
+function formatarBusca(r: ResultadoBusca, maxEmenta: number, modo: "completo" | "resumo" = "completo"): string {
   if (!r.julgados.length) {
     return `Nenhum julgado encontrado no portal do TJTO com esses critérios${r.total ? ` nesta página (total: ${r.total})` : ""}. Tente outros termos (o portal trata espaço como "OU"; use E para exigir todas as palavras e "aspas" para frase exata) ou outro tipo de documento.`;
   }
@@ -61,8 +64,9 @@ function formatarBusca(r: ResultadoBusca, maxEmenta: number): string {
   const totalPaginas = r.total ? Math.ceil(r.total / r.porPagina) : null;
   const cabecalho =
     `**${r.total ?? "?"} julgado(s) encontrado(s)** no portal do TJTO. Mostrando ${inicio} a ${fim}` +
-    (totalPaginas ? ` (página ${r.pagina} de ${totalPaginas}).` : ".");
-  return [cabecalho, "", ...r.julgados.map((j, i) => formatarJulgado(j, inicio + i, maxEmenta)), "", `Fonte: portal de jurisprudência do TJTO. Ver a busca no site (sem os filtros): ${r.linkConsulta}`].join("\n\n");
+    (totalPaginas ? ` (página ${r.pagina} de ${totalPaginas}).` : ".") +
+    (r.tempoMs != null ? ` Consulta ao portal: ${(r.tempoMs / 1000).toFixed(1)} s.` : " Resultado reaproveitado de uma consulta recente (sem nova consulta ao portal).");
+  return [cabecalho, "", ...r.julgados.map((j, i) => formatarJulgado(j, inicio + i, maxEmenta, modo)), "", `Fonte: portal de jurisprudência do TJTO. Ver a busca no site (sem os filtros): ${r.linkConsulta}`].join("\n\n");
 }
 
 function erro(e: unknown) {
@@ -77,7 +81,9 @@ server.registerTool(
     description:
       "Pesquisa acórdãos, decisões monocráticas ou sentenças no portal oficial de jurisprudência do TJ do Tocantins. " +
       "Devolve, para cada julgado, numa única consulta: número do processo, classe, relator, competência, assunto, datas, a CITAÇÃO OFICIAL publicada pelo portal, a ementa e links. " +
-      'Sintaxe do termo: espaço = OU; "E" exige todas as palavras (ex.: dano E moral E bancário); "NÃO" exclui; "aspas" para frase exata.',
+      'Sintaxe do termo: espaço = OU; "E" exige todas as palavras (ex.: dano E moral E bancário); "NÃO" exclui; "aspas" para frase exata. ' +
+      'Atenção: é busca por texto e não entende negação nem sentido; "in re ipsa" também traz julgados que dizem que o dano NÃO é in re ipsa. Leia a ementa antes de classificar um julgado. ' +
+      'Use modo "resumo" para varrer muitos resultados com respostas curtas (cabeçalho e parte final da ementa, com a citação oficial).',
     inputSchema: {
       termo: z.string().optional().describe('Palavras ou expressão a pesquisar. Ex.: "plano de saúde" E negativa E cobertura'),
       tipo: z
@@ -92,6 +98,10 @@ server.registerTool(
       ordenacao: z.enum(["relevancia", "recentes", "antigos"]).default("relevancia").describe("Ordem dos resultados."),
       pagina: z.number().int().min(1).default(1).describe("Página de resultados (começa em 1)."),
       resultados_por_pagina: z.number().int().min(1).max(20).default(10).describe("Quantos julgados por página (1 a 20)."),
+      modo: z
+        .enum(["completo", "resumo"])
+        .default("completo")
+        .describe('"completo": ementa até tamanho_maximo_ementa. "resumo": só o cabeçalho e a parte final (dispositivo, tese, valores) de cada ementa, para varrer mais resultados com menos texto.'),
       tamanho_maximo_ementa: z
         .number()
         .int()
@@ -116,7 +126,7 @@ server.registerTool(
         pagina: a.pagina,
         porPagina: a.resultados_por_pagina,
       });
-      return { content: [{ type: "text", text: formatarBusca(r, a.tamanho_maximo_ementa) }] };
+      return { content: [{ type: "text", text: formatarBusca(r, a.tamanho_maximo_ementa, a.modo) }] };
     } catch (e) {
       return erro(e);
     }

@@ -84,6 +84,8 @@ export interface ResultadoBusca {
   porPagina: number;
   julgados: Julgado[];
   linkConsulta: string;
+  /** Tempo da consulta ao portal, em ms; ausente quando veio do cache. */
+  tempoMs?: number;
 }
 
 export class ErroPortal extends Error {}
@@ -195,7 +197,7 @@ export function lerResultados(html: string, tipo: TipoDocumento = "acordaos"): {
       return "";
     };
     const conhecidos = new Set([
-      "Classe", "Tipo Julgamento", "Assunto(s)", "Assunto", "Competência", "Relator", "Relatora",
+      "Classe", "Tipo Julgamento", "Assunto(s)", "Assunto", "Competência", "Relator", "Relatora", "Relator(a)", "Juiz", "Juíza", "Juiz(a)",
       "Órgão Julgador", "Orgão Julgador", "Data Autuação", "Data Julgamento",
     ]);
     const outrosCampos = Object.fromEntries(Object.entries(campos).filter(([k]) => !conhecidos.has(k)));
@@ -207,7 +209,7 @@ export function lerResultados(html: string, tipo: TipoDocumento = "acordaos"): {
       tipoJulgamento: pegar("Tipo Julgamento"),
       assunto: pegar("Assunto(s)", "Assunto"),
       competencia: pegar("Competência"),
-      relator: pegar("Relator", "Relatora"),
+      relator: pegar("Relator", "Relatora", "Relator(a)", "Juiz", "Juíza", "Juiz(a)"),
       orgaoJulgador: pegar("Órgão Julgador", "Orgão Julgador"),
       dataAutuacao: pegar("Data Autuação"),
       dataJulgamento: pegar("Data Julgamento"),
@@ -358,6 +360,7 @@ export class ClienteTJTO {
     const salvo = this.emCache<ResultadoBusca>(chave);
     if (salvo) return salvo;
 
+    const t0 = Date.now();
     const html = await this.pedir("consulta.php", {
       method: "POST",
       body: form.toString(),
@@ -375,7 +378,8 @@ export class ClienteTJTO {
       porPagina: Number(form.get("rows")),
       linkConsulta: `${BASE}/consulta.php?q=${encodeURIComponent(f.termo ?? "")}`,
     };
-    this.guardar(chave, resultado);
+    this.guardar(chave, { ...resultado, tempoMs: undefined });
+    resultado.tempoMs = Date.now() - t0;
     return resultado;
   }
 
