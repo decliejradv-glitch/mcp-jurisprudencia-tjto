@@ -10,7 +10,7 @@ import { descreverFiltros, LEMBRETE_RESPOSTA } from "./filtros.js";
 import { resumir, resumoEmenta } from "./resumir.js";
 import { ClienteTJTO, ErroPortal, type Contagens, type Julgado, type ResultadoBusca } from "./tjto.js";
 
-const VERSAO = "0.4.1";
+const VERSAO = "0.4.2";
 const cliente = new ClienteTJTO();
 
 const server = new McpServer(
@@ -25,7 +25,8 @@ const server = new McpServer(
       "O portal bloqueia por cerca de 10 minutos quem faz muitas consultas seguidas, e o conector limita as consultas a 4 a cada 2 minutos. Por isso: prefira uma busca bem formulada (com E e aspas) a várias buscas parecidas; use obter_ementa_tjto só em último caso (ementa cortada que precise ser lida inteira); faça uma chamada por vez, nunca em paralelo. Se vier aviso de bloqueio ou de limite, não tente de novo: responda com o que já tem, deixando claro o que ficou sem citação oficial, e informe o horário para tentar outra vez. " +
       "FILTROS SÓ A PEDIDO: não restrinja a busca além do que a pessoa pediu. Use instância, datas, somente_ementa, assuntos, classes, competências, órgãos julgadores e magistrados apenas quando a pessoa pedir esse recorte (ex.: 'só da 2ª Turma Recursal', 'de 2024 para cá'). Num pedido genérico, busque em todo o portal, sem filtros. Se achar que um filtro ajudaria, sugira à pessoa em vez de aplicá-lo. Sempre informe à pessoa a linha de filtros aplicados que vem no topo do resultado. " +
       "TERMO: pesquise com as palavras da pessoa; não acrescente palavras ao termo (ex.: 'dano moral') sem ela pedir. Para refinar, sugira. " +
-      "SEM DEDUÇÕES: afirme somente o que está escrito no texto devolvido pelo portal. Não deduza comarca, origem, vara, valores, resultado ou outro dado a partir do número do processo ou de qualquer outro dado. Não apresente tendências, padrões, médias ou posição do tribunal que não estejam escritos numa ementa; relate o que cada julgado diz, com a citação oficial. Se algo não estiver no texto, diga que o portal não traz essa informação.",
+      "SEM DEDUÇÕES: afirme somente o que está escrito no texto devolvido pelo portal. Não deduza comarca, origem, vara, valores, resultado ou outro dado a partir do número do processo ou de qualquer outro dado. Não apresente tendências, padrões, médias ou posição do tribunal que não estejam escritos numa ementa; relate o que cada julgado diz, com a citação oficial. Se algo não estiver no texto, diga que o portal não traz essa informação. " +
+      "Fatos de fora do portal (natureza jurídica de instituições, competência, leis ou temas não citados nas ementas) e argumentos, raciocínios a contrario ou estratégias para o caso da pessoa nunca podem aparecer misturados ao que o portal diz: só em seção separada e rotulada ('Fora do portal (conhecimento do Claude, conferir)' ou 'Análise do Claude (não consta do portal)').",
   },
 );
 

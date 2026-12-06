@@ -225,3 +225,9 @@ test("descreverFiltros mostra o termo exato e o lembrete proíbe deduções", as
   assert.match(LEMBRETE_RESPOSTA, /SEM DEDUÇÕES/);
   assert.match(LEMBRETE_RESPOSTA, /número do processo/);
 });
+
+test("lembrete separa fatos de fora do portal e análise do Claude", async () => {
+  const { LEMBRETE_RESPOSTA } = await import("../dist/filtros.js");
+  assert.match(LEMBRETE_RESPOSTA, /Fora do portal \(conhecimento do Claude, conferir\)/);
+  assert.match(LEMBRETE_RESPOSTA, /Análise do Claude \(não consta do portal\)/);
+});
