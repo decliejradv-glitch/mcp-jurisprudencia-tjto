@@ -1,75 +1,75 @@
-// Teste com o portal de verdade: faz 1 busca, lê 1 ementa e 1 inteiro teor.
+// Teste com o portal de verdade (Padrão comum, item 10): 1 busca, 1 leitura e 1 verificação de citação.
 // Uso: npm run teste-real            (ou: npm run teste-real -- "termo da busca")
-// Salva a página de resultados em test/fixtures/real-resultados.html para conferência.
+// Guarda as respostas brutas em test/fixtures/real-*.{html,json} (o GitHub Actions as salva como artefato)
+// e imprime cópias compactadas no log, entre marcadores, para virar fixtures de teste offline.
 import { writeFileSync } from "node:fs";
-import { ClienteTJTO, montarFormulario, lerResultados, BASE } from "../dist/tjto.js";
+import { gzipSync } from "node:zlib";
+import { ClienteTJTO, lerResultados } from "../dist/tjto.js";
+import { verificarCitacao, formatarVerificacao } from "../dist/verificar.js";
 
 const termo = process.argv[2] ?? "dano moral E negativação";
-console.log(`Buscando "${termo}" no portal do TJTO...`);
+const falhar = (msg) => {
+  console.error(`FALHOU: ${msg}`);
+  process.exit(1);
+};
+const brutos = {};
+const gravar = (nome, texto) => {
+  brutos[nome] = texto;
+  writeFileSync(new URL(`../test/fixtures/${nome}`, import.meta.url), texto);
+};
+// fetch que guarda a resposta bruta de cada pedido
+const fetchGravando = async (url, init) => {
+  const resp = await fetch(url, init);
+  const buf = Buffer.from(await resp.arrayBuffer());
+  const tipo = resp.headers.get("content-type") ?? "";
+  console.log(`  [portal] ${init?.method ?? "GET"} ${url.replace(/^https:\/\/[^/]+\//, "")} -> HTTP ${resp.status} ${tipo}`);
+  const nome = url.includes("consulta.php") ? "real-resultados.html" : url.includes("ementa.php") ? "real-ementa.json" : "real-documento.html";
+  gravar(nome, buf);
+  return new Response(buf, { status: resp.status, headers: resp.headers });
+};
 
-const form = montarFormulario({ termo, porPagina: 5 });
-const resp = await fetch(`${BASE}/consulta.php`, {
-  method: "POST",
-  body: form.toString(),
-  headers: {
-    "Content-Type": "application/x-www-form-urlencoded; charset=UTF-8",
-    "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/139.0.0.0 Safari/537.36",
-    "Accept-Language": "pt-BR,pt;q=0.9",
-  },
-});
-console.log(`HTTP ${resp.status} ${resp.headers.get("content-type")}`);
-const buf = Buffer.from(await resp.arrayBuffer());
-writeFileSync(new URL("../test/fixtures/real-resultados.html", import.meta.url), buf);
-const lido = lerResultados(buf.toString(/iso-8859-1/i.test(resp.headers.get("content-type") ?? "") ? "latin1" : "utf8"));
-if (!lido) {
-  console.error("FALHOU: a página não foi reconhecida como lista de resultados. Veja test/fixtures/real-resultados.html");
-  process.exit(1);
-}
-console.log(`Total: ${lido.total}; nesta página: ${lido.julgados.length}`);
-for (const j of lido.julgados) console.log(`- ${j.processo} | ${j.classe} | ${j.relator} | ${j.dataJulgamento} | id ${j.id}\n  citação: ${j.citacaoOficial || "(sem citação)"}`);
-const comCitacao = lido.julgados.filter((j) => j.citacaoOficial).length;
-console.log(`Citações oficiais vindas na própria busca: ${comCitacao} de ${lido.julgados.length}`);
-if (comCitacao === 0) {
-  console.error("FALHOU: nenhuma citação oficial encontrada na página de resultados.");
-  process.exit(1);
-}
-const primeiro = lido.julgados[0];
-console.log("\nCampos do 1º resultado:", JSON.stringify({ ...primeiro, ementa: primeiro?.ementa.slice(0, 150) }, null, 1));
-console.log("Tamanho das ementas na lista:", lido.julgados.map((j) => j.ementa.length).join(", "));
-if (!primeiro?.id) {
-  console.error("FALHOU: nenhum julgado com id.");
-  process.exit(1);
-}
-const c = new ClienteTJTO(fetch, 100);
-const pausa = (s) => new Promise((r) => setTimeout(r, s * 1000));
-const e = await c.ementa(primeiro.id);
-console.log(`\nEmenta (${e.ementa.length} caracteres): ${e.ementa.slice(0, 300)}...`);
-console.log(`Citação (ementa.php): ${e.citacao}`);
+const c = new ClienteTJTO(fetchGravando);
+
+// 1. Busca
+console.log(`1) Buscando "${termo}" no portal do TJTO...`);
+const r = await c.buscar({ termo, porPagina: 5 }, c.novoPrazo());
+console.log(`Total: ${r.total}; nesta página: ${r.julgados.length}; ${(r.tempoMs / 1000).toFixed(1)} s`);
+for (const j of r.julgados) console.log(`- ${j.processo} | ${j.classe} | ${j.relator} | ${j.dataJulgamento} | id ${j.id}\n  citação: ${j.citacaoOficial || "(sem citação)"}`);
+const comCitacao = r.julgados.filter((j) => j.citacaoOficial).length;
+console.log(`Citações oficiais na própria busca: ${comCitacao} de ${r.julgados.length}`);
+if (!lerResultados(brutos["real-resultados.html"].toString("utf8"))) falhar("a página não foi reconhecida como lista de resultados.");
+if (comCitacao === 0) falhar("nenhuma citação oficial encontrada na página de resultados.");
+const grupos = Object.keys(r.contagens);
+console.log(`Contagens: ${grupos.map((g) => `${g} (${r.contagens[g].length})`).join(", ")}`);
+if (grupos.length < 3) falhar("o portal não trouxe as contagens esperadas.");
+const primeiro = r.julgados.find((j) => j.citacaoOficial && j.id);
+
+// 2. Leitura (ementa.php)
+console.log(`\n2) Lendo a ementa de ${primeiro.processo} (ementa.php)...`);
+const e = await c.ementa(primeiro.id, c.novoPrazo());
+console.log(`Ementa: ${e.ementa.length} caracteres. Citação: ${e.citacao}`);
 const igual = e.citacao.replace(/\s+/g, " ") === primeiro.citacaoOficial.replace(/\s+/g, " ");
 console.log(`Citação da busca = citação da ementa.php? ${igual ? "SIM" : "NÃO"}`);
-if (!igual) {
-  console.error("FALHOU: a citação da busca difere da citação da ementa.php.");
-  process.exit(1);
+if (!igual) falhar("a citação da busca difere da citação da ementa.php.");
+console.log(`Campos do JSON da ementa.php: ${Object.keys(e.campos).join(", ")}`);
+for (const [k, v] of Object.entries(e.campos)) {
+  if (!/ementa|inteiro|texto|conteudo/i.test(k)) console.log(`  ${k}: ${JSON.stringify(v).slice(0, 160)}`);
 }
-const t = await c.inteiroTeor(primeiro.id);
-console.log(`\nInteiro teor: ${t.length} caracteres. Início: ${t.slice(0, 200)}...`);
 
-await pausa(30);
-// Filtro do portal + contagens (4ª e última consulta, para não acionar o bloqueio).
-const filtrada = await c.buscar({ termo, competencias: ["TURMAS RECURSAIS"], porPagina: 5 });
-console.log(`\nFiltro competência = TURMAS RECURSAIS: total ${filtrada.total}`);
-for (const j of filtrada.julgados) console.log(`- ${j.processo} | ${j.classe} | ${j.competencia} | ${j.relator}`);
-if (filtrada.julgados.some((j) => j.competencia !== "TURMAS RECURSAIS")) {
-  console.error("FALHOU: o filtro de competência não foi aplicado.");
-  process.exit(1);
-}
-if (filtrada.julgados.some((j) => !j.relator)) console.warn("ATENÇÃO: resultado sem relator/juiz.");
-const grupos = Object.keys(filtrada.contagens);
-console.log(`Contagens: ${grupos.map((g) => `${g} (${filtrada.contagens[g].length})`).join(", ")}`);
-console.log(`Anos: ${(filtrada.contagens["Ano do julgamento"] ?? []).map((x) => `${x.nome}:${x.quantidade}`).join(" ")}`);
-if (grupos.length < 3) {
-  console.error("FALHOU: o portal não trouxe as contagens esperadas.");
-  process.exit(1);
-}
-console.log("\nOK: busca, ementa, inteiro teor e filtros funcionaram.");
+// 3. Verificação de citação
+const palavras = primeiro.ementa.replace(/\s+/g, " ").split(" ");
+const trechoReal = palavras.slice(5, 17).join(" ");
+console.log(`\n3a) Verificando trecho real da ementa: "${trechoReal}"`);
+const v1 = await verificarCitacao(c, primeiro.id, trechoReal, c.novoPrazo());
+console.log(formatarVerificacao(v1, trechoReal));
+if (v1.valido !== "sim") falhar("trecho copiado da ementa não foi reconhecido.");
+const trechoFalso = "o tribunal decidiu por unanimidade que a pretensão é manifestamente xyzinexistente";
+console.log(`\n3b) Verificando trecho inexistente (lê o inteiro teor)...`);
+const v2 = await verificarCitacao(c, primeiro.id, trechoFalso, c.novoPrazo());
+console.log(formatarVerificacao(v2, trechoFalso));
+if (v2.valido !== "não" || v2.cobertura.length !== 2) falhar("trecho inexistente deveria ser reprovado depois de conferir ementa e inteiro teor.");
 
+for (const [nome, buf] of Object.entries(brutos)) {
+  console.log(`\n===FIXTURE ${nome}===\n${gzipSync(buf, { level: 9 }).toString("base64")}\n===FIM ${nome}===`);
+}
+console.log("\nOK: busca, leitura e verificação de citação funcionaram no portal real (3 consultas).");

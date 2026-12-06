@@ -25,10 +25,10 @@ jobs:
       - name: Teste no portal real
         if: github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.teste_real)
         run: npm run teste-real
-      - name: Guardar a página baixada
+      - name: Guardar as respostas brutas do portal
         if: always() && github.event_name != 'push' && github.event_name != 'pull_request'
         uses: actions/upload-artifact@v4
         with:
-          name: pagina-real
-          path: test/fixtures/real-resultados.html
+          name: respostas-reais
+          path: test/fixtures/real-*
           if-no-files-found: ignore

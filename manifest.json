@@ -2,9 +2,9 @@
   "manifest_version": "0.2",
   "name": "jurisprudencia-tjto",
   "display_name": "Jurisprudência TJTO",
-  "version": "0.4.2",
+  "version": "0.5.0",
   "description": "Pesquisa acórdãos, decisões monocráticas e sentenças no portal oficial de jurisprudência do TJ do Tocantins.",
-  "long_description": "Conector não oficial para o Claude que consulta o portal público https://jurisprudencia.tjto.jus.br/. Busca por termo e filtros (tipo de documento, instância, período de julgamento, número do processo, só na ementa) e devolve número do processo, classe, relator, competência, datas, ementa e links. Também traz a ementa completa com a citação oficial e o inteiro teor. Não é mantido pelo TJTO. Funciona no Claude Desktop (Windows e Mac); não funciona no claude.ai pelo navegador nem no aplicativo de celular.",
+  "long_description": "Conector não oficial para o Claude que consulta o portal público https://jurisprudencia.tjto.jus.br/. Busca por termo e filtros (tipo de documento, instância, período de julgamento, número do processo, só na ementa e os filtros do próprio portal) e devolve, numa só consulta, processo, classe, relator, competência, datas, a citação oficial publicada pelo portal e a ementa. Também traz a ementa completa, o inteiro teor e verifica se um trecho aparece literalmente no julgado. Não é mantido pelo TJTO. Funciona no Claude Desktop (Windows e Mac) e no Claude Code; não funciona no claude.ai pelo navegador nem no aplicativo de celular.",
   "author": {
     "name": "decliejradv-glitch",
     "url": "https://github.com/decliejradv-glitch"
@@ -29,13 +29,21 @@
       "command": "node",
       "args": [
         "${__dirname}/dist/index.js"
-      ]
+      ],
+      "env": {
+        "TJTO_INTERVALO_MS": "${user_config.intervalo_ms}",
+        "TJTO_ORCAMENTO": "${user_config.orcamento}",
+        "TJTO_JANELA_S": "${user_config.janela_s}",
+        "TJTO_PAUSA_BLOQUEIO_MIN": "${user_config.pausa_bloqueio_min}",
+        "TJTO_TIMEOUT_S": "${user_config.timeout_s}",
+        "TJTO_PRAZO_S": "${user_config.prazo_s}"
+      }
     }
   },
   "tools": [
     {
       "name": "buscar_jurisprudencia_tjto",
-      "description": "Pesquisa julgados no portal do TJTO com filtros."
+      "description": "Pesquisa julgados no portal do TJTO, com a citação oficial de cada um."
     },
     {
       "name": "obter_ementa_tjto",
@@ -44,6 +52,10 @@
     {
       "name": "obter_inteiro_teor_tjto",
       "description": "Texto completo de um julgado."
+    },
+    {
+      "name": "verificar_citacao_tjto",
+      "description": "Confere se um trecho aparece literalmente no julgado."
     }
   ],
   "compatibility": {
@@ -54,6 +66,62 @@
     ],
     "runtimes": {
       "node": ">=18.0.0"
+    }
+  },
+  "user_config": {
+    "intervalo_ms": {
+      "type": "number",
+      "title": "Pausa entre consultas (ms)",
+      "description": "Pausa mínima entre dois pedidos ao portal. Padrão medido: 3000.",
+      "default": 3000,
+      "min": 500,
+      "max": 60000,
+      "required": false
+    },
+    "orcamento": {
+      "type": "number",
+      "title": "Consultas por janela",
+      "description": "Máximo de pedidos ao portal por janela de tempo. Padrão medido: 4 (o portal bloqueou depois de 4 a 7).",
+      "default": 4,
+      "min": 1,
+      "max": 100,
+      "required": false
+    },
+    "janela_s": {
+      "type": "number",
+      "title": "Janela do limite (segundos)",
+      "description": "Tamanho da janela do limite de consultas. Padrão: 120.",
+      "default": 120,
+      "min": 10,
+      "max": 3600,
+      "required": false
+    },
+    "pausa_bloqueio_min": {
+      "type": "number",
+      "title": "Pausa após bloqueio (minutos)",
+      "description": "Tempo sem consultar o portal depois de um bloqueio anti-robô. Padrão medido: 10.",
+      "default": 10,
+      "min": 1,
+      "max": 120,
+      "required": false
+    },
+    "timeout_s": {
+      "type": "number",
+      "title": "Tempo-limite por consulta (segundos)",
+      "description": "Espera máxima por uma resposta do portal. Padrão: 20.",
+      "default": 20,
+      "min": 5,
+      "max": 55,
+      "required": false
+    },
+    "prazo_s": {
+      "type": "number",
+      "title": "Prazo total por chamada (segundos)",
+      "description": "Prazo total de uma chamada de ferramenta, abaixo dos 60 s em que o Claude desiste. Padrão: 45.",
+      "default": 45,
+      "min": 10,
+      "max": 55,
+      "required": false
     }
   }
 }

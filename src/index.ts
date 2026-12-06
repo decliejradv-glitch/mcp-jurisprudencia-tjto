@@ -1,92 +1,51 @@
 #!/usr/bin/env node
 /**
  * Servidor MCP "Jurisprudência TJTO".
- * Ferramentas: buscar_jurisprudencia_tjto, obter_ementa_tjto, obter_inteiro_teor_tjto.
+ * Ferramentas: buscar_jurisprudencia_tjto, obter_ementa_tjto, obter_inteiro_teor_tjto, verificar_citacao_tjto.
  */
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { z } from "zod";
+import { createRequire } from "node:module";
+import { lerConfig } from "./config.js";
 import { descreverFiltros, LEMBRETE_RESPOSTA } from "./filtros.js";
-import { resumir, resumoEmenta } from "./resumir.js";
-import { ClienteTJTO, ErroPortal, type Contagens, type Julgado, type ResultadoBusca } from "./tjto.js";
+import { formatarVerificacao, verificarCitacao } from "./verificar.js";
+import { formatarBusca, formatarContagens } from "./formatar.js";
+import { resumir } from "./resumir.js";
+import { ClienteTJTO, ErroPortal, ErroPrazo } from "./tjto.js";
 
-const VERSAO = "0.4.2";
-const cliente = new ClienteTJTO();
+// A versão fica só no package.json (um teste confere o manifest.json).
+const VERSAO: string = createRequire(import.meta.url)("../package.json").version;
+const cliente = new ClienteTJTO(fetch, lerConfig());
 
 const server = new McpServer(
   { name: "jurisprudencia-tjto", version: VERSAO },
   {
     instructions:
       "Pesquisa no portal oficial de jurisprudência do Tribunal de Justiça do Tocantins (jurisprudencia.tjto.jus.br). " +
-      "Use buscar_jurisprudencia_tjto para encontrar julgados; a busca já traz a citação oficial e a ementa de cada julgado; obter_inteiro_teor_tjto traz o texto completo e obter_ementa_tjto, a ementa inteira quando ela vier cortada. " +
-      "REGRA DE PRECISÃO: use somente informações oficiais devolvidas pelas ferramentas, exatamente como vieram do portal. Nunca monte, complete, corrija ou reformate citações. " +
-      "Para citar um julgado, use apenas a 'Citação oficial' publicada pelo portal, transcrita literalmente. Ela já vem em cada resultado de buscar_jurisprudencia_tjto, então NÃO chame obter_ementa_tjto só para obter citações. Se um resultado vier sem citação oficial, diga isso claramente e apresente só os dados do portal, sem montar citação. " +
-      "Não invente julgados, números, datas, relatores, valores ou teses: tudo o que afirmar sobre um julgado deve estar no texto devolvido pelas ferramentas. Ementas longas vêm com o começo e o final (dispositivo e valores) e um aviso de trecho omitido PELO CONECTOR, não pelo portal: nunca diga que o portal cortou a ementa. Se o trecho omitido for necessário, use obter_ementa_tjto ou aumente tamanho_maximo_ementa. " +
-      "O portal bloqueia por cerca de 10 minutos quem faz muitas consultas seguidas, e o conector limita as consultas a 4 a cada 2 minutos. Por isso: prefira uma busca bem formulada (com E e aspas) a várias buscas parecidas; use obter_ementa_tjto só em último caso (ementa cortada que precise ser lida inteira); faça uma chamada por vez, nunca em paralelo. Se vier aviso de bloqueio ou de limite, não tente de novo: responda com o que já tem, deixando claro o que ficou sem citação oficial, e informe o horário para tentar outra vez. " +
-      "FILTROS SÓ A PEDIDO: não restrinja a busca além do que a pessoa pediu. Use instância, datas, somente_ementa, assuntos, classes, competências, órgãos julgadores e magistrados apenas quando a pessoa pedir esse recorte (ex.: 'só da 2ª Turma Recursal', 'de 2024 para cá'). Num pedido genérico, busque em todo o portal, sem filtros. Se achar que um filtro ajudaria, sugira à pessoa em vez de aplicá-lo. Sempre informe à pessoa a linha de filtros aplicados que vem no topo do resultado. " +
-      "TERMO: pesquise com as palavras da pessoa; não acrescente palavras ao termo (ex.: 'dano moral') sem ela pedir. Para refinar, sugira. " +
-      "SEM DEDUÇÕES: afirme somente o que está escrito no texto devolvido pelo portal. Não deduza comarca, origem, vara, valores, resultado ou outro dado a partir do número do processo ou de qualquer outro dado. Não apresente tendências, padrões, médias ou posição do tribunal que não estejam escritos numa ementa; relate o que cada julgado diz, com a citação oficial. Se algo não estiver no texto, diga que o portal não traz essa informação. " +
-      "Fatos de fora do portal (natureza jurídica de instituições, competência, leis ou temas não citados nas ementas) e argumentos, raciocínios a contrario ou estratégias para o caso da pessoa nunca podem aparecer misturados ao que o portal diz: só em seção separada e rotulada ('Fora do portal (conhecimento do Claude, conferir)' ou 'Análise do Claude (não consta do portal)').",
+      "Ferramentas: buscar_jurisprudencia_tjto encontra julgados e já traz, numa só consulta, a citação oficial e a ementa de cada um; obter_ementa_tjto traz a ementa inteira quando ela vier cortada; obter_inteiro_teor_tjto traz o texto completo; verificar_citacao_tjto confere se um trecho aparece literalmente no julgado. " +
+      "REGRAS: " +
+      "(a) Use somente o que as ferramentas devolveram, exatamente como veio do portal. Não invente julgados, números, datas, relatores, valores ou teses. Para citar, use apenas a 'Citação oficial' publicada pelo portal, transcrita literalmente; nunca monte, complete, corrija ou reformate citações. Ela já vem em cada resultado da busca: não chame obter_ementa_tjto só para obtê-la. Se um resultado vier sem citação oficial, diga isso e apresente só os dados do portal. Ementas longas vêm com começo e final e um aviso de trecho omitido PELO CONECTOR, não pelo portal: nunca diga que o portal cortou a ementa. " +
+      "(b) SEM DEDUÇÕES: não deduza comarca, vara, origem, valor ou resultado a partir do número do processo ou de qualquer outro dado. Não afirme tendência, padrão, média ou 'o tribunal entende' que não esteja escrito numa ementa; relate o que cada julgado diz. Se algo não estiver no texto, diga que o portal não traz essa informação. " +
+      "(c) FILTROS SÓ A PEDIDO: use instância, datas, somente_ementa, assuntos, classes, competências, órgãos julgadores e magistrados apenas quando a pessoa pedir esse recorte (ex.: 'só da 2ª Turma Recursal', 'de 2024 para cá'). Num pedido genérico, busque em todo o portal, sem filtros. Se um filtro ajudaria, sugira-o em vez de aplicá-lo. Informe sempre a linha de termo e filtros do topo do resultado. " +
+      "(d) TERMO: pesquise com as palavras da pessoa, sem acrescentar termos (ex.: 'dano moral') que ela não pediu. Para refinar, sugira. Neste portal, espaço = OU; E exige todas; NÃO exclui; aspas = frase exata. " +
+      "(e) ZERO RESULTADOS: diga que não houve resultado com aqueles critérios e sugira reformulações (sinônimos com o operador certo, menos filtros, outro tipo de documento). Não refaça buscas por conta própria. " +
+      "(f) Conhecimento de fora do portal (natureza jurídica de instituições, competência, leis ou temas não citados nas ementas) só numa seção com o título 'Fora do portal (conhecimento do Claude, conferir)'. Argumentos, raciocínios a contrario, distinções e estratégia para o caso só se a pessoa pedir, numa seção 'Análise do Claude (não consta do portal)'. Nunca misture isso ao que o portal diz. " +
+      "(g) Antes de pôr um trecho entre aspas numa peça, confira-o com verificar_citacao_tjto. " +
+      "(h) ERRO, BLOQUEIO OU LIMITE: o portal bloqueia por cerca de 10 minutos quem faz muitas consultas seguidas, e o conector limita as consultas a 4 a cada 2 minutos. Prefira uma busca bem formulada a várias parecidas; faça uma chamada por vez, nunca em paralelo. Se vier aviso de erro, bloqueio, limite ou prazo, não insista nem invente: responda com o que já tem, deixando claro o que ficou sem conferir, e informe o horário para tentar de novo.",
   },
 );
 
 const LIMITE_EMENTA = 15000;
 
 
-function formatarJulgado(j: Julgado, n: number, maxEmenta: number, modo: "completo" | "resumo" = "completo"): string {
-  const linhas = [`### ${n}. Processo ${j.processo || "(sem número)"}`];
-  const add = (rotulo: string, valor: string) => valor && linhas.push(`- **${rotulo}:** ${valor}`);
-  add("Classe", j.classe);
-  add("Tipo de julgamento", j.tipoJulgamento);
-  add("Relator(a)", j.relator);
-  add("Órgão julgador", j.orgaoJulgador);
-  add("Competência", j.competencia);
-  add("Assunto", j.assunto);
-  add("Data do julgamento", j.dataJulgamento);
-  add("Data de autuação", j.dataAutuacao);
-  for (const [k, v] of Object.entries(j.outrosCampos)) add(k, v);
-  add("Inteiro teor", j.linkInteiroTeor);
-  add("Processo no e-Proc", j.linkProcesso);
-  add("id (para obter ementa/inteiro teor)", j.id);
-  linhas.push(
-    j.citacaoOficial
-      ? `- **Citação oficial (publicada pelo portal, transcrever literalmente):** ${j.citacaoOficial}`
-      : "- **Citação oficial:** o portal não publicou citação para este documento (comum em sentenças e decisões monocráticas). Não monte uma.",
-  );
-  if (j.ementa) {
-    const texto = modo === "resumo" ? resumoEmenta(j.ementa) : resumir(j.ementa, maxEmenta);
-    linhas.push("", modo === "resumo" ? "Ementa (cabeçalho e parte final, como publicadas no portal):" : "Ementa, como publicada no portal:", `> ${texto.replace(/\n/g, "\n> ")}`);
-  }
-  return linhas.join("\n");
-}
-
-function formatarBusca(r: ResultadoBusca, maxEmenta: number, modo: "completo" | "resumo" = "completo", filtros = ""): string {
-  if (!r.julgados.length) {
-    return `${filtros ? filtros + "\n\n" : ""}Nenhum julgado encontrado no portal do TJTO com esses critérios${r.total ? ` nesta página (total: ${r.total})` : ""}. Tente outros termos (o portal trata espaço como "OU"; use E para exigir todas as palavras e "aspas" para frase exata) ou outro tipo de documento.`;
-  }
-  const inicio = (r.pagina - 1) * r.porPagina + 1;
-  const fim = inicio + r.julgados.length - 1;
-  const totalPaginas = r.total ? Math.ceil(r.total / r.porPagina) : null;
-  const cabecalho =
-    `**${r.total ?? "?"} julgado(s) encontrado(s)** no portal do TJTO. Mostrando ${inicio} a ${fim}` +
-    (totalPaginas ? ` (página ${r.pagina} de ${totalPaginas}).` : ".") +
-    (r.tempoMs != null ? ` Consulta ao portal: ${(r.tempoMs / 1000).toFixed(1)} s.` : " Resultado reaproveitado de uma consulta recente (sem nova consulta ao portal).");
-  return [cabecalho + (filtros ? `\n${filtros}` : ""), "", ...r.julgados.map((j, i) => formatarJulgado(j, inicio + i, maxEmenta, modo)), "", `Fonte: portal de jurisprudência do TJTO. Ver a busca no site (sem os filtros): ${r.linkConsulta}`].join("\n\n");
-}
-
-function formatarContagens(c: Contagens): string {
-  const grupos = Object.entries(c);
-  if (!grupos.length) return "## Contagens\nO portal não trouxe contagens para esta busca.";
-  const partes = ["## Contagens do portal para toda a busca (não só esta página)", "Os nomes abaixo são os exatos que o portal aceita nos filtros."];
-  for (const [grupo, lista] of grupos) {
-    const max = grupo === "Ano do julgamento" ? 30 : 15;
-    const itens = lista.slice(0, max).map((x) => `${x.nome} (${x.quantidade})`).join("; ");
-    partes.push(`- **${grupo}:** ${itens}${lista.length > max ? `; e mais ${lista.length - max}` : ""}`);
-  }
-  return partes.join("\n");
-}
-
 function erro(e: unknown) {
+  if (e instanceof ErroPrazo) {
+    return {
+      content: [{ type: "text" as const, text: `${e.message} Nada foi devolvido por esta chamada. Espere cerca de 1 minuto e tente de novo; não refaça várias chamadas seguidas.` }],
+      isError: true,
+    };
+  }
   const msg = e instanceof ErroPortal ? e.message : `Erro inesperado: ${(e as Error)?.message ?? String(e)}`;
   return { content: [{ type: "text" as const, text: msg }], isError: true };
 }
@@ -141,6 +100,7 @@ server.registerTool(
   },
   async (a) => {
     try {
+      const prazo = cliente.novoPrazo();
       const r = await cliente.buscar({
         termo: a.termo,
         tipo: a.tipo,
@@ -157,8 +117,9 @@ server.registerTool(
         competencias: a.competencias,
         orgaosJulgadores: a.orgaos_julgadores,
         magistrados: a.magistrados,
-      });
-      let texto = formatarBusca(r, a.tamanho_maximo_ementa, a.modo, descreverFiltros(a));
+      }, prazo);
+      const linhaFiltros = descreverFiltros(a);
+      let texto = formatarBusca(r, a.tamanho_maximo_ementa, a.modo, linhaFiltros, linhaFiltros.includes("Filtros aplicados"));
       if (a.contagens) texto += "\n\n" + formatarContagens(r.contagens);
       texto += "\n\n" + LEMBRETE_RESPOSTA;
       return { content: [{ type: "text", text: texto }] };
@@ -180,15 +141,17 @@ server.registerTool(
   },
   async ({ id }) => {
     try {
-      const r = await cliente.ementa(id.trim());
+      const r = await cliente.ementa(id.trim(), cliente.novoPrazo());
       const partes = [
         r.processo ? `**Processo:** ${r.processo}` : "",
         "Fonte: portal oficial de jurisprudência do TJTO (ementa.php).",
         "**Ementa:**",
         r.ementa
-          ? r.ementa.length > LIMITE_EMENTA
-            ? `${r.ementa.slice(0, LIMITE_EMENTA).trimEnd()}…\n[Texto cortado em ${LIMITE_EMENTA} de ${r.ementa.length} caracteres. Em sentenças e decisões monocráticas, o portal põe a decisão inteira no lugar da ementa: use obter_inteiro_teor_tjto para ler tudo.]`
-            : r.ementa
+          ? resumir(
+              r.ementa,
+              LIMITE_EMENTA,
+              "Em sentenças e decisões monocráticas, o portal põe a decisão inteira no lugar da ementa: use obter_inteiro_teor_tjto para ler tudo",
+            )
           : "(o portal não trouxe texto de ementa para este documento)",
         r.citacao
           ? `\n**Citação oficial (rodapé da ementa no portal, transcrever literalmente):** ${r.citacao}`
@@ -217,7 +180,7 @@ server.registerTool(
   },
   async ({ id, a_partir_de, tamanho }) => {
     try {
-      const texto = await cliente.inteiroTeor(id.trim());
+      const texto = await cliente.inteiroTeor(id.trim(), cliente.novoPrazo());
       const parte = texto.slice(a_partir_de, a_partir_de + tamanho);
       const fim = a_partir_de + parte.length;
       const rodape =
@@ -226,6 +189,31 @@ server.registerTool(
           : `\n\n[Fim do documento: ${texto.length} caracteres.]`;
       const fonte = `Fonte: texto do portal do TJTO, https://jurisprudencia.tjto.jus.br/documento.php?uuid=${encodeURIComponent(id.trim())}\n\n`;
       return { content: [{ type: "text", text: fonte + parte + rodape }] };
+    } catch (e) {
+      return erro(e);
+    }
+  },
+);
+
+server.registerTool(
+  "verificar_citacao_tjto",
+  {
+    title: "Verificar citação (TJTO)",
+    description:
+      "Confere se um trecho aparece literalmente no texto oficial de um julgado do TJTO, antes de usá-lo entre aspas numa peça. " +
+      "Procura na ementa (a da busca recente, sem nova consulta, ou ementa.php) e, se não achar, no inteiro teor. " +
+      "Ignora só acentos, maiúsculas, espaços, aspas e travessões; troca ou omissão de palavras reprova. " +
+      "Devolve: válido (sim, não ou não confirmado), onde achou, motivo, quais textos foram de fato conferidos e o link do inteiro teor.",
+    inputSchema: {
+      id: z.string().min(8).describe("O id do julgado, como aparece no resultado da busca."),
+      trecho: z.string().min(1).describe("O trecho exato que se pretende citar entre aspas (mínimo de 15 caracteres)."),
+    },
+    annotations: { readOnlyHint: true, openWorldHint: true, idempotentHint: true },
+  },
+  async ({ id, trecho }) => {
+    try {
+      const r = await verificarCitacao(cliente, id.trim(), trecho, cliente.novoPrazo());
+      return { content: [{ type: "text", text: formatarVerificacao(r, trecho) }] };
     } catch (e) {
       return erro(e);
     }

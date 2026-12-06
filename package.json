@@ -1,6 +1,6 @@
 {
   "name": "mcp-jurisprudencia-tjto",
-  "version": "0.4.2",
+  "version": "0.5.0",
   "description": "Servidor MCP para pesquisar jurisprudência (acórdãos, decisões monocráticas e sentenças) no portal oficial do Tribunal de Justiça do Estado do Tocantins (TJTO).",
   "type": "module",
   "main": "dist/index.js",

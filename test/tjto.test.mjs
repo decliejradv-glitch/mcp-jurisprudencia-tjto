@@ -231,3 +231,136 @@ test("lembrete separa fatos de fora do portal e análise do Claude", async () =>
   assert.match(LEMBRETE_RESPOSTA, /Fora do portal \(conhecimento do Claude, conferir\)/);
   assert.match(LEMBRETE_RESPOSTA, /Análise do Claude \(não consta do portal\)/);
 });
+
+// ---------- v0.5.0: padrão comum ----------
+import { verificarCitacao, normalizarTrecho, formatarVerificacao } from "../dist/verificar.js";
+import { formatarBusca } from "../dist/formatar.js";
+import { lerConfig, PADRAO } from "../dist/config.js";
+import { ErroPrazo, periodoEfetivo } from "../dist/tjto.js";
+import { SINTAXE_PORTAL, descreverFiltros as descrever, LEMBRETE_RESPOSTA as LEMBRETE } from "../dist/filtros.js";
+
+const ID = "a1b2c3d4-0000-1111-2222-333344445555";
+const jsonEmenta = (ementa, rodape = "") => ({
+  body: JSON.stringify({ response: { docs: [{ ementa, rodape_ementa: rodape }] } }),
+  headers: { "content-type": "application/json" },
+});
+const teor = (texto) => ({ body: `<html><body><p>${"Relatório. ".repeat(30)}</p><p>${texto}</p></body></html>` });
+const rapido = { intervaloMs: 0 };
+
+test("verificar: acha na ementa da busca recente, sem nova consulta", async () => {
+  const f = fakeFetch([{ body: fixture("resultados.html") }]);
+  const c = new ClienteTJTO(f, rapido);
+  await c.buscar({ termo: "dano moral" });
+  const r = await verificarCitacao(c, ID, "negativação indevida. recurso conhecido");
+  assert.equal(r.valido, "sim");
+  assert.equal(r.campo, "ementa");
+  assert.equal(f.chamadas.length, 1);
+  assert.match(r.cobertura[0], /sem nova consulta/);
+});
+
+test("verificar: acentos, maiúsculas, espaços e aspas não importam; palavra trocada reprova", async () => {
+  assert.equal(normalizarTrecho("  “Negativação   INDEVIDA”\n"), '"negativacao indevida"');
+  const c = new ClienteTJTO(fakeFetch([jsonEmenta("O dano moral é IN RE IPSA na negativação indevida."), teor("Nada aqui.")]), rapido);
+  const ok = await verificarCitacao(c, ID, "o dano moral e in re ipsa na negativacao");
+  assert.equal(ok.valido, "sim");
+  const ruim = await verificarCitacao(c, ID, "o dano moral não é in re ipsa na negativação");
+  assert.equal(ruim.valido, "não");
+  assert.deepEqual(ruim.cobertura, ["ementa (ementa.php)", "inteiro teor (documento.php)"]);
+});
+
+test("verificar: acha só no inteiro teor", async () => {
+  const c = new ClienteTJTO(fakeFetch([jsonEmenta("Ementa curta sem o trecho."), teor("Ante o exposto, dou provimento ao recurso para condenar a ré.")]), rapido);
+  const r = await verificarCitacao(c, ID, "dou provimento ao recurso para condenar a ré");
+  assert.equal(r.valido, "sim");
+  assert.equal(r.campo, "inteiro teor");
+  assert.match(formatarVerificacao(r, "x"), /Cobertura \(textos de fato conferidos\):\*\* ementa \(ementa\.php\); inteiro teor/);
+});
+
+test("verificar: sem orçamento para o inteiro teor, devolve 'não confirmado' dizendo o que foi conferido", async () => {
+  const f = fakeFetch([jsonEmenta("Ementa sem o trecho procurado.")]);
+  const c = new ClienteTJTO(f, { intervaloMs: 0, orcamento: 1 });
+  const r = await verificarCitacao(c, ID, "trecho que só estaria no voto do relator");
+  assert.equal(r.valido, "não confirmado");
+  assert.deepEqual(r.cobertura, ["ementa (ementa.php)"]);
+  assert.match(r.motivo, /inteiro teor NÃO foi conferido/);
+  assert.equal(f.chamadas.length, 1);
+});
+
+test("verificar: trecho curto demais é recusado", async () => {
+  await assert.rejects(verificarCitacao(new ClienteTJTO(fakeFetch([])), ID, "dano"), /curto demais/);
+});
+
+test("prazo total: não consulta o portal se a espera estourar o prazo, e não gasta o orçamento", async () => {
+  const f = fakeFetch([jsonEmenta("A"), jsonEmenta("B")]);
+  const c = new ClienteTJTO(f, { intervaloMs: 0 });
+  await c.ementa("id-aaaaaaaa");
+  const c2 = new ClienteTJTO(f, { intervaloMs: 20_000, orcamento: 2 });
+  await c2.ementa("id-bbbbbbbb");
+  await assert.rejects(c2.ementa("id-cccccccc", Date.now() + 5000), ErroPrazo);
+  assert.equal(f.chamadas.length, 2);
+});
+
+test("prazo total: portal lento é cortado no prazo da chamada", async () => {
+  const lento = (url, init) => new Promise((_, rej) => {
+    const manter = setTimeout(() => {}, 10_000); // o AbortSignal.timeout não segura o processo vivo
+    init.signal.addEventListener("abort", () => { clearTimeout(manter); rej(Object.assign(new Error("t"), { name: "TimeoutError" })); });
+  });
+  const c = new ClienteTJTO(lento, { intervaloMs: 0 });
+  await assert.rejects(c.ementa("id-aaaaaaaa", Date.now() + 3500), ErroPrazo);
+});
+
+test("cabeçalho no padrão: total, tempo, filtros, sintaxe, ficha com Tribunal e fecho", () => {
+  const lido = lerResultados(fixture("resultados.html"));
+  const r = { ...lido, pagina: 1, porPagina: 10, contagens: {}, linkConsulta: "https://x/consulta.php?q=dano", tempoMs: 1500 };
+  const filtros = descrever({ termo: "dano" });
+  const t = formatarBusca(r, 4000, "completo", filtros, false);
+  const linhas = t.split("\n");
+  assert.match(linhas[0], /^\*\*\d+ julgado\(s\) encontrado\(s\)\*\* no portal do TJTO\. Mostrando 1 a 2/);
+  assert.equal(linhas[1], "Consulta ao portal: 1.5 s.");
+  assert.equal(linhas[2], filtros);
+  assert.equal(linhas[3], SINTAXE_PORTAL);
+  assert.match(t, /- \*\*Tribunal:\*\* TJTO\n- \*\*Classe:\*\*/);
+  assert.ok(t.indexOf("Citação oficial") < t.indexOf("Ementa, como publicada") && t.indexOf("Ementa, como publicada") < t.indexOf("Inteiro teor"));
+  assert.match(t, /Fonte: portal de jurisprudência do TJTO\. Ver a busca no site: https:\/\/x\/consulta\.php\?q=dano$/);
+  const vazio = formatarBusca({ ...r, julgados: [], total: 0 }, 4000, "completo", filtros);
+  assert.match(vazio, /Nenhum julgado encontrado/);
+  assert.match(vazio, /Não refaça a busca por conta própria/);
+  assert.ok(vazio.includes(SINTAXE_PORTAL));
+});
+
+test("linha de filtros mostra a data completada pelo conector", () => {
+  assert.match(descrever({ termo: "x", data_inicio: "2024-01-01" }), /julgamento de 01\/01\/2024 até \d\d\/\d\d\/\d{4} \(completada pelo conector/);
+  assert.match(descrever({ termo: "x", data_fim: "31-12-2020" }), /de 01\/01\/1900 \(completada pelo conector[^)]*\) até 31\/12\/2020/);
+  assert.deepEqual(periodoEfetivo("05/03/2024", "06/03/2024"), { inicio: "05/03/2024", fim: "06/03/2024", completada: null });
+  assert.throws(() => periodoEfetivo("31/02/2024"), /inexistente/);
+});
+
+test("lembrete cobre as regras (a) a (h) do padrão", () => {
+  for (const r of ["(a)", "(b)", "(c)", "(d)", "(e)", "(f)", "(g)", "(h)"]) assert.ok(LEMBRETE.includes(r), r);
+  assert.match(LEMBRETE, /verificar_citacao_tjto/);
+  assert.match(LEMBRETE, /não refaça buscas por conta própria/);
+});
+
+test("configuração por ambiente, com padrões medidos e faixa segura", () => {
+  assert.deepEqual(lerConfig({}), PADRAO);
+  const c = lerConfig({ TJTO_INTERVALO_MS: "5000", TJTO_ORCAMENTO: "3", TJTO_JANELA_S: "180", TJTO_PAUSA_BLOQUEIO_MIN: "15", TJTO_TIMEOUT_S: "25", TJTO_PRAZO_S: "50" });
+  assert.deepEqual(c, { intervaloMs: 5000, orcamento: 3, janelaMs: 180000, pausaBloqueioMs: 900000, timeoutMs: 25000, prazoMs: 50000 });
+  assert.deepEqual(lerConfig({ TJTO_ORCAMENTO: "abc", TJTO_TIMEOUT_S: "999", TJTO_PRAZO_S: "${user_config.prazo_s}" }), PADRAO);
+});
+
+test("versão num lugar só: manifest.json e package-lock.json iguais ao package.json", () => {
+  const ler = (f) => JSON.parse(readFileSync(new URL(`../${f}`, import.meta.url), "utf8"));
+  const v = ler("package.json").version;
+  assert.equal(ler("manifest.json").version, v);
+  assert.equal(ler("package-lock.json").version, v);
+  const index = readFileSync(new URL("../src/index.ts", import.meta.url), "utf8");
+  assert.doesNotMatch(index, /VERSAO\s*=\s*"\d/);
+});
+
+test("todas as ferramentas têm título e anotações de leitura", () => {
+  const index = readFileSync(new URL("../src/index.ts", import.meta.url), "utf8");
+  const nomes = [...index.matchAll(/registerTool\(\s*"(\w+)"/g)].map((m) => m[1]);
+  assert.deepEqual(nomes, ["buscar_jurisprudencia_tjto", "obter_ementa_tjto", "obter_inteiro_teor_tjto", "verificar_citacao_tjto"]);
+  assert.equal((index.match(/readOnlyHint: true, openWorldHint: true, idempotentHint: true/g) ?? []).length, 4);
+  assert.equal((index.match(/title: "/g) ?? []).length, 4);
+});

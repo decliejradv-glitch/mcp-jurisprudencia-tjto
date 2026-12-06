@@ -9,26 +9,16 @@
  * verificação: ele espera entre pedidos, guarda respostas recentes e avisa.
  */
 import * as cheerio from "cheerio";
+import { PADRAO, type Config } from "./config.js";
 
 export const BASE = "https://jurisprudencia.tjto.jus.br";
 const USER_AGENT =
   "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/139.0.0.0 Safari/537.36";
-// Pausa mínima entre dois pedidos ao portal, mais um pequeno sorteio, para não
-// parecer robô. Pedidos simultâneos entram numa fila e saem um de cada vez.
-const INTERVALO_MINIMO_MS = 3000;
+// Intervalo, orçamento, pausa após bloqueio, tempo-limite e prazo total ficam em
+// config.ts (padrões medidos no portal, ajustáveis por variável de ambiente).
+// Pedidos simultâneos entram numa fila e saem um de cada vez, com pausa e um
+// pequeno sorteio, para não parecer robô.
 const VARIACAO_MS = 1000;
-// Depois de um bloqueio anti-robô, não insistir: qualquer pedido nesse período
-// prolonga o bloqueio. O conector responde na hora, sem chamar o portal.
-const PAUSA_APOS_BLOQUEIO_MS = 10 * 60 * 1000;
-// O Claude desiste de uma ferramenta após 60 s; esperar o portal no máximo 20 s
-// deixa folga para a fila e para uma mensagem clara.
-const TEMPO_LIMITE_MS = 20_000;
-// Orçamento de consultas: no máximo 4 pedidos ao portal a cada 2 minutos. Nos
-// testes de 05/12/2026, o portal bloqueou depois de 4 a 7 consultas em poucos
-// minutos, mesmo espaçadas; passar do orçamento devolve um aviso na hora, em vez
-// de arriscar 10 minutos de bloqueio.
-const ORCAMENTO_PEDIDOS = 4;
-const JANELA_ORCAMENTO_MS = 2 * 60 * 1000;
 const VALIDADE_CACHE_MS = 10 * 60 * 1000;
 
 export type TipoDocumento = "acordaos" | "decisoes_monocraticas" | "sentencas";
@@ -148,6 +138,8 @@ export interface ResultadoBusca {
 }
 
 export class ErroPortal extends Error {}
+/** O prazo total da chamada acabou antes de terminar: o chamador pode devolver resultado parcial. */
+export class ErroPrazo extends ErroPortal {}
 
 /** Converte DD/MM/AAAA, DD-MM-AAAA ou AAAA-MM-DD para DD/MM/AAAA, recusando datas impossíveis. */
 export function normalizarData(valor: string | undefined): string {
@@ -171,18 +163,28 @@ function hojeEmBrasilia(): string {
   return new Date().toLocaleDateString("pt-BR", { timeZone: "America/Sao_Paulo", day: "2-digit", month: "2-digit", year: "numeric" });
 }
 
+/**
+ * Período de julgamento efetivamente enviado ao portal. O portal só aplica o
+ * período com as duas pontas, então a que faltar é completada (01/01/1900 ou
+ * hoje em Brasília) e marcada, para aparecer na linha de filtros.
+ */
+export function periodoEfetivo(inicio?: string, fim?: string): { inicio: string; fim: string; completada: "inicio" | "fim" | null } {
+  let ini = normalizarData(inicio);
+  let fi = normalizarData(fim);
+  let completada: "inicio" | "fim" | null = null;
+  if (ini && !fi) [fi, completada] = [hojeEmBrasilia(), "fim"];
+  if (fi && !ini) [ini, completada] = ["01/01/1900", "inicio"];
+  if (ini && fi && paraOrdenar(ini) > paraOrdenar(fi)) {
+    throw new ErroPortal(`A data inicial (${ini}) é posterior à data final (${fi}).`);
+  }
+  return { inicio: ini, fim: fi, completada };
+}
+
 /** Monta o corpo do formulário de busca, como o próprio site envia. */
 export function montarFormulario(f: FiltrosBusca): URLSearchParams {
   const porPagina = Math.min(Math.max(f.porPagina ?? 10, 1), 20);
   const pagina = Math.max(f.pagina ?? 1, 1);
-  let dataIni = normalizarData(f.dataInicio);
-  let dataFim = normalizarData(f.dataFim);
-  // O portal só aplica o período com as duas pontas: completa a que faltar.
-  if (dataIni && !dataFim) dataFim = hojeEmBrasilia();
-  if (dataFim && !dataIni) dataIni = "01/01/1900";
-  if (dataIni && dataFim && paraOrdenar(dataIni) > paraOrdenar(dataFim)) {
-    throw new ErroPortal(`A data inicial (${dataIni}) é posterior à data final (${dataFim}).`);
-  }
+  const { inicio: dataIni, fim: dataFim } = periodoEfetivo(f.dataInicio, f.dataFim);
   const form = new URLSearchParams({
     start: String((pagina - 1) * porPagina),
     rows: String(porPagina),
@@ -325,11 +327,24 @@ export class ClienteTJTO {
   private cache = new Map<string, { quando: number; valor: unknown }>();
 
   private pedidosRecentes: number[] = [];
+  readonly config: Config;
 
+  /** `opcoes` pode ser só o orçamento (número) ou parte da configuração. */
   constructor(
     private readonly fetchFn: typeof fetch = fetch,
-    private readonly orcamento: number = ORCAMENTO_PEDIDOS,
-  ) {}
+    opcoes: number | Partial<Config> = {},
+  ) {
+    this.config = { ...PADRAO, ...(typeof opcoes === "number" ? { orcamento: opcoes } : opcoes) };
+  }
+
+  private get orcamento() {
+    return this.config.orcamento;
+  }
+
+  /** Prazo absoluto (Date.now() + prazo total) para uma chamada de ferramenta. */
+  novoPrazo(): number {
+    return Date.now() + this.config.prazoMs;
+  }
 
   /** Em bloqueio? Devolve a hora (HH:MM, horário de Brasília) em que pode tentar de novo. */
   bloqueioAte(): string | null {
@@ -341,38 +356,46 @@ export class ClienteTJTO {
     return new ErroPortal(
       `O portal do TJTO bloqueou as consultas temporariamente (verificação anti-robô ou acesso negado, o que costuma acontecer depois de várias consultas seguidas). ` +
         `Para não prolongar o bloqueio, o conector não vai consultar o portal até as ${this.bloqueioAte()} (horário de Brasília). ` +
-        `Até lá, use apenas os resultados oficiais que já vieram, sem montar citações; depois, tente de novo. A busca manual em https://jurisprudencia.tjto.jus.br/ pode continuar funcionando no navegador.`,
+        `Até lá, não insista: use apenas os resultados oficiais que já vieram; depois, tente de novo. A busca manual em https://jurisprudencia.tjto.jus.br/ pode continuar funcionando no navegador.`,
     );
   }
 
-  private pedir(caminho: string, init: RequestInit = {}): Promise<string> {
-    const vez = this.fila.then(() => this.pedirAgora(caminho, init));
+  private pedir(caminho: string, init: RequestInit = {}, prazoAte?: number): Promise<string> {
+    const vez = this.fila.then(() => this.pedirAgora(caminho, init, prazoAte));
     this.fila = vez.catch(() => undefined);
     return vez;
   }
 
-  private async pedirAgora(caminho: string, init: RequestInit): Promise<string> {
+  private async pedirAgora(caminho: string, init: RequestInit, prazoAte?: number): Promise<string> {
     if (this.bloqueioAte()) throw this.erroBloqueio();
+    const { janelaMs, intervaloMs, timeoutMs } = this.config;
     const agora = Date.now();
-    this.pedidosRecentes = this.pedidosRecentes.filter((t) => agora - t < JANELA_ORCAMENTO_MS);
+    this.pedidosRecentes = this.pedidosRecentes.filter((t) => agora - t < janelaMs);
     if (this.pedidosRecentes.length >= this.orcamento) {
-      const segundos = Math.ceil((this.pedidosRecentes[0] + JANELA_ORCAMENTO_MS - agora) / 1000);
+      const segundos = Math.ceil((this.pedidosRecentes[0] + janelaMs - agora) / 1000);
       throw new ErroPortal(
-        `Para não acionar o bloqueio anti-robô do portal do TJTO, o conector limita as consultas a ${this.orcamento} a cada 2 minutos, e esse limite foi atingido. ` +
-          `Tente de novo em ${segundos} segundos. Enquanto isso, use apenas os resultados oficiais que já vieram, sem montar citações.`,
+        `Para não acionar o bloqueio anti-robô do portal do TJTO, o conector limita as consultas a ${this.orcamento} a cada ${janelaMs % 60_000 === 0 ? `${janelaMs / 60_000} minuto${janelaMs === 60_000 ? "" : "s"}` : `${Math.round(janelaMs / 1000)} segundos`}, e esse limite foi atingido. ` +
+          `Tente de novo em ${segundos} segundos. Enquanto isso, use apenas os resultados oficiais que já vieram.`,
       );
     }
+    const espera = Math.max(0, this.ultimoPedido + intervaloMs + Math.random() * VARIACAO_MS - agora);
+    // Prazo total da chamada: se a espera da fila e da pausa não deixarem ao menos
+    // 3 s para o portal responder, não consulta (e não gasta o orçamento).
+    if (prazoAte !== undefined && agora + espera + 3000 > prazoAte) {
+      throw new ErroPrazo("O prazo desta chamada acabou antes de consultar o portal do TJTO (fila de consultas e pausa entre pedidos).");
+    }
     this.pedidosRecentes.push(agora);
-    const espera = this.ultimoPedido + INTERVALO_MINIMO_MS + Math.random() * VARIACAO_MS - Date.now();
     if (espera > 0) await new Promise((r) => setTimeout(r, espera));
     this.ultimoPedido = Date.now();
+    const limite = prazoAte !== undefined ? Math.min(timeoutMs, prazoAte - Date.now()) : timeoutMs;
+    const cortadoPeloPrazo = limite < timeoutMs;
 
     let resp: Response;
     try {
       resp = await this.fetchFn(`${BASE}/${caminho}`, {
         ...init,
         redirect: "follow",
-        signal: AbortSignal.timeout(TEMPO_LIMITE_MS),
+        signal: AbortSignal.timeout(limite),
         headers: {
           "User-Agent": USER_AGENT,
           Accept: "text/html,application/xhtml+xml,application/json;q=0.9,*/*;q=0.8",
@@ -383,9 +406,12 @@ export class ClienteTJTO {
       });
     } catch (e) {
       const nome = (e as Error)?.name;
+      if ((nome === "TimeoutError" || nome === "AbortError") && cortadoPeloPrazo) {
+        throw new ErroPrazo("O prazo desta chamada acabou enquanto o portal do TJTO ainda respondia.");
+      }
       if (nome === "TimeoutError" || nome === "AbortError") {
         throw new ErroPortal(
-          `O portal do TJTO demorou mais de ${TEMPO_LIMITE_MS / 1000} segundos para responder e a consulta foi cancelada. O site pode estar lento ou fora do ar; tente de novo em alguns minutos.`,
+          `O portal do TJTO demorou mais de ${timeoutMs / 1000} segundos para responder e a consulta foi cancelada. O site pode estar lento ou fora do ar; tente de novo em alguns minutos.`,
         );
       }
       throw new ErroPortal(
@@ -396,7 +422,7 @@ export class ClienteTJTO {
     // 202/405 = desafio ou CAPTCHA do AWS WAF; 403 = acesso negado (bloqueio do WAF
     // ou do servidor). Em todos, insistir só prolonga o bloqueio: pausa de 10 min.
     if (resp.status === 202 || resp.status === 405 || resp.status === 403 || resp.headers.get("x-amzn-waf-action")) {
-      this.bloqueadoAte = Date.now() + PAUSA_APOS_BLOQUEIO_MS;
+      this.bloqueadoAte = Date.now() + this.config.pausaBloqueioMs;
       throw this.erroBloqueio();
     }
     if (resp.status === 429) {
@@ -416,11 +442,16 @@ export class ClienteTJTO {
   }
 
   private guardar(chave: string, valor: unknown) {
-    if (this.cache.size > 200) this.cache.delete(this.cache.keys().next().value as string);
+    if (this.cache.size >= 200) this.cache.delete(this.cache.keys().next().value as string);
     this.cache.set(chave, { quando: Date.now(), valor });
   }
 
-  async buscar(f: FiltrosBusca): Promise<ResultadoBusca> {
+  /** Ementa e citação oficial de um julgado que já veio numa busca recente (sem nova consulta). */
+  ementaDaBusca(id: string): { ementa: string; citacao: string; processo: string } | undefined {
+    return this.emCache(`vista:${id}`);
+  }
+
+  async buscar(f: FiltrosBusca, prazoAte?: number): Promise<ResultadoBusca> {
     if (!f.termo?.trim() && !f.numeroProcesso?.trim()) {
       throw new ErroPortal("Informe um termo de busca ou um número de processo.");
     }
@@ -430,11 +461,15 @@ export class ClienteTJTO {
     if (salvo) return salvo;
 
     const t0 = Date.now();
-    const html = await this.pedir("consulta.php", {
-      method: "POST",
-      body: form.toString(),
-      headers: { "Content-Type": "application/x-www-form-urlencoded; charset=UTF-8" },
-    });
+    const html = await this.pedir(
+      "consulta.php",
+      {
+        method: "POST",
+        body: form.toString(),
+        headers: { "Content-Type": "application/x-www-form-urlencoded; charset=UTF-8" },
+      },
+      prazoAte,
+    );
     const lido = lerResultados(html, f.tipo ?? "acordaos");
     if (!lido) {
       throw new ErroPortal(
@@ -449,15 +484,18 @@ export class ClienteTJTO {
       linkConsulta: `${BASE}/consulta.php?q=${encodeURIComponent(f.termo ?? "")}`,
     };
     this.guardar(chave, { ...resultado, tempoMs: undefined });
+    for (const j of resultado.julgados) {
+      if (j.id) this.guardar(`vista:${j.id}`, { ementa: j.ementa, citacao: j.citacaoOficial, processo: j.processo });
+    }
     resultado.tempoMs = Date.now() - t0;
     return resultado;
   }
 
-  async ementa(id: string): Promise<{ ementa: string; citacao: string; processo: string; campos: Record<string, unknown> }> {
+  async ementa(id: string, prazoAte?: number): Promise<{ ementa: string; citacao: string; processo: string; campos: Record<string, unknown> }> {
     const chave = `ementa:${id}`;
     const salvo = this.emCache<{ ementa: string; citacao: string; processo: string; campos: Record<string, unknown> }>(chave);
     if (salvo) return salvo;
-    const texto = await this.pedir(`ementa.php?id=${encodeURIComponent(id)}`, { headers: { Accept: "application/json" } });
+    const texto = await this.pedir(`ementa.php?id=${encodeURIComponent(id)}`, { headers: { Accept: "application/json" } }, prazoAte);
     let json: { response?: { docs?: Record<string, unknown>[] } };
     try {
       json = JSON.parse(texto);
@@ -477,11 +515,11 @@ export class ClienteTJTO {
     return resultado;
   }
 
-  async inteiroTeor(id: string): Promise<string> {
+  async inteiroTeor(id: string, prazoAte?: number): Promise<string> {
     const chave = `teor:${id}`;
     const salvo = this.emCache<string>(chave);
     if (salvo) return salvo;
-    const html = await this.pedir(`documento.php?uuid=${encodeURIComponent(id)}`);
+    const html = await this.pedir(`documento.php?uuid=${encodeURIComponent(id)}`, {}, prazoAte);
     const texto = htmlParaTexto(html);
     if (texto.length < 200) {
       throw new ErroPortal(`O portal do TJTO não devolveu o inteiro teor do julgado ${id}. Confira o identificador.`);
