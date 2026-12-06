@@ -205,7 +205,7 @@ test("filtros do portal entram no formulário com o nome exato", () => {
 
 test("descreverFiltros: busca genérica diz que não há filtros", async () => {
   const { descreverFiltros } = await import("../dist/filtros.js");
-  assert.equal(descreverFiltros({ tipo: "acordaos", instancia: "todas", somente_ementa: false }), "Tipo: acórdãos. Sem filtros: busca em todo o portal.");
+  assert.equal(descreverFiltros({ tipo: "acordaos", instancia: "todas", somente_ementa: false }), "Sem termo de pesquisa. Tipo: acórdãos. Sem filtros: busca em todo o portal.");
 });
 
 test("descreverFiltros: lista cada filtro aplicado", async () => {
@@ -217,4 +217,11 @@ test("descreverFiltros: lista cada filtro aplicado", async () => {
   assert.match(t, /competência: TURMAS RECURSAIS/);
   assert.match(t, /só na ementa/);
   assert.match(t, /refaça a busca sem ele/);
+});
+
+test("descreverFiltros mostra o termo exato e o lembrete proíbe deduções", async () => {
+  const { descreverFiltros, LEMBRETE_RESPOSTA } = await import("../dist/filtros.js");
+  assert.match(descreverFiltros({ termo: "atraso E voo" }), /^Termo pesquisado: atraso E voo\. Tipo: acórdãos\. Sem filtros/);
+  assert.match(LEMBRETE_RESPOSTA, /SEM DEDUÇÕES/);
+  assert.match(LEMBRETE_RESPOSTA, /número do processo/);
 });

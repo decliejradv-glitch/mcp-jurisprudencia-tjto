@@ -6,11 +6,11 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { z } from "zod";
-import { descreverFiltros } from "./filtros.js";
+import { descreverFiltros, LEMBRETE_RESPOSTA } from "./filtros.js";
 import { resumir, resumoEmenta } from "./resumir.js";
 import { ClienteTJTO, ErroPortal, type Contagens, type Julgado, type ResultadoBusca } from "./tjto.js";
 
-const VERSAO = "0.4.0";
+const VERSAO = "0.4.1";
 const cliente = new ClienteTJTO();
 
 const server = new McpServer(
@@ -23,7 +23,9 @@ const server = new McpServer(
       "Para citar um julgado, use apenas a 'Citação oficial' publicada pelo portal, transcrita literalmente. Ela já vem em cada resultado de buscar_jurisprudencia_tjto, então NÃO chame obter_ementa_tjto só para obter citações. Se um resultado vier sem citação oficial, diga isso claramente e apresente só os dados do portal, sem montar citação. " +
       "Não invente julgados, números, datas, relatores, valores ou teses: tudo o que afirmar sobre um julgado deve estar no texto devolvido pelas ferramentas. Ementas longas vêm com o começo e o final (dispositivo e valores) e um aviso de trecho omitido PELO CONECTOR, não pelo portal: nunca diga que o portal cortou a ementa. Se o trecho omitido for necessário, use obter_ementa_tjto ou aumente tamanho_maximo_ementa. " +
       "O portal bloqueia por cerca de 10 minutos quem faz muitas consultas seguidas, e o conector limita as consultas a 4 a cada 2 minutos. Por isso: prefira uma busca bem formulada (com E e aspas) a várias buscas parecidas; use obter_ementa_tjto só em último caso (ementa cortada que precise ser lida inteira); faça uma chamada por vez, nunca em paralelo. Se vier aviso de bloqueio ou de limite, não tente de novo: responda com o que já tem, deixando claro o que ficou sem citação oficial, e informe o horário para tentar outra vez. " +
-      "FILTROS SÓ A PEDIDO: não restrinja a busca além do que a pessoa pediu. Use instância, datas, somente_ementa, assuntos, classes, competências, órgãos julgadores e magistrados apenas quando a pessoa pedir esse recorte (ex.: 'só da 2ª Turma Recursal', 'de 2024 para cá'). Num pedido genérico, busque em todo o portal, sem filtros. Se achar que um filtro ajudaria, sugira à pessoa em vez de aplicá-lo. Sempre informe à pessoa a linha de filtros aplicados que vem no topo do resultado.",
+      "FILTROS SÓ A PEDIDO: não restrinja a busca além do que a pessoa pediu. Use instância, datas, somente_ementa, assuntos, classes, competências, órgãos julgadores e magistrados apenas quando a pessoa pedir esse recorte (ex.: 'só da 2ª Turma Recursal', 'de 2024 para cá'). Num pedido genérico, busque em todo o portal, sem filtros. Se achar que um filtro ajudaria, sugira à pessoa em vez de aplicá-lo. Sempre informe à pessoa a linha de filtros aplicados que vem no topo do resultado. " +
+      "TERMO: pesquise com as palavras da pessoa; não acrescente palavras ao termo (ex.: 'dano moral') sem ela pedir. Para refinar, sugira. " +
+      "SEM DEDUÇÕES: afirme somente o que está escrito no texto devolvido pelo portal. Não deduza comarca, origem, vara, valores, resultado ou outro dado a partir do número do processo ou de qualquer outro dado. Não apresente tendências, padrões, médias ou posição do tribunal que não estejam escritos numa ementa; relate o que cada julgado diz, com a citação oficial. Se algo não estiver no texto, diga que o portal não traz essa informação.",
   },
 );
 
@@ -157,6 +159,7 @@ server.registerTool(
       });
       let texto = formatarBusca(r, a.tamanho_maximo_ementa, a.modo, descreverFiltros(a));
       if (a.contagens) texto += "\n\n" + formatarContagens(r.contagens);
+      texto += "\n\n" + LEMBRETE_RESPOSTA;
       return { content: [{ type: "text", text: texto }] };
     } catch (e) {
       return erro(e);
