@@ -185,3 +185,20 @@ test("resumoEmenta pega cabeçalho e dispositivo", async () => {
   assert.match(r, /omitido pelo conector/);
   assert.ok(r.length < 1000);
 });
+
+test("contagens do portal (facetas), sem duplicar e somando meses por ano", async () => {
+  const { lerContagens } = await import("../dist/tjto.js");
+  const c = lerContagens(fixture("resultados.html"));
+  assert.deepEqual(c["Competência"], [{ nome: "TURMAS RECURSAIS", quantidade: 126 }, { nome: "TURMAS DAS CAMARAS CIVEIS", quantidade: 118 }]);
+  assert.deepEqual(c["Assunto"], [{ nome: "Atraso de vôo", quantidade: 35 }]);
+  assert.deepEqual(c["Ano do julgamento"], [{ nome: "2026", quantidade: 27 }, { nome: "2025", quantidade: 4 }]);
+});
+
+test("filtros do portal entram no formulário com o nome exato", () => {
+  const f = montarFormulario({ termo: "x", assuntos: ["Atraso de vôo"], competencias: ["TURMAS RECURSAIS"], orgaosJulgadores: ["SEC. 2ª TURMA RECURSAL"], classes: ["Recurso Inominado Cível"], magistrados: ["CIRO ROSA DE OLIVEIRA"] });
+  assert.equal(f.get("fq_assuntos[Atraso de vôo]"), "on");
+  assert.equal(f.get("fq_competencia[TURMAS RECURSAIS]"), "on");
+  assert.equal(f.get("fq_orgao_colegiado[SEC. 2ª TURMA RECURSAL]"), "on");
+  assert.equal(f.get("fq_classe[Recurso Inominado Cível]"), "on");
+  assert.equal(f.get("fq_magistrado[CIRO ROSA DE OLIVEIRA]"), "on");
+});

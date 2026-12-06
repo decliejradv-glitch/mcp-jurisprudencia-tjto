@@ -7,9 +7,9 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { z } from "zod";
 import { resumir, resumoEmenta } from "./resumir.js";
-import { ClienteTJTO, ErroPortal, type Julgado, type ResultadoBusca } from "./tjto.js";
+import { ClienteTJTO, ErroPortal, type Contagens, type Julgado, type ResultadoBusca } from "./tjto.js";
 
-const VERSAO = "0.3.0";
+const VERSAO = "0.4.0";
 const cliente = new ClienteTJTO();
 
 const server = new McpServer(
@@ -69,6 +69,18 @@ function formatarBusca(r: ResultadoBusca, maxEmenta: number, modo: "completo" | 
   return [cabecalho, "", ...r.julgados.map((j, i) => formatarJulgado(j, inicio + i, maxEmenta, modo)), "", `Fonte: portal de jurisprudência do TJTO. Ver a busca no site (sem os filtros): ${r.linkConsulta}`].join("\n\n");
 }
 
+function formatarContagens(c: Contagens): string {
+  const grupos = Object.entries(c);
+  if (!grupos.length) return "## Contagens\nO portal não trouxe contagens para esta busca.";
+  const partes = ["## Contagens do portal para toda a busca (não só esta página)", "Os nomes abaixo são os exatos que o portal aceita nos filtros."];
+  for (const [grupo, lista] of grupos) {
+    const max = grupo === "Ano do julgamento" ? 30 : 15;
+    const itens = lista.slice(0, max).map((x) => `${x.nome} (${x.quantidade})`).join("; ");
+    partes.push(`- **${grupo}:** ${itens}${lista.length > max ? `; e mais ${lista.length - max}` : ""}`);
+  }
+  return partes.join("\n");
+}
+
 function erro(e: unknown) {
   const msg = e instanceof ErroPortal ? e.message : `Erro inesperado: ${(e as Error)?.message ?? String(e)}`;
   return { content: [{ type: "text" as const, text: msg }], isError: true };
@@ -98,6 +110,15 @@ server.registerTool(
       ordenacao: z.enum(["relevancia", "recentes", "antigos"]).default("relevancia").describe("Ordem dos resultados."),
       pagina: z.number().int().min(1).default(1).describe("Página de resultados (começa em 1)."),
       resultados_por_pagina: z.number().int().min(1).max(20).default(10).describe("Quantos julgados por página (1 a 20)."),
+      assuntos: z.array(z.string()).optional().describe('Filtra por assunto da tabela do CNJ, com o nome EXATO usado pelo portal (ex.: "Atraso de vôo", "Cancelamento de vôo", "Overbooking"). Para descobrir os nomes, faça a busca com contagens=true.'),
+      classes: z.array(z.string()).optional().describe('Filtra por classe processual, nome exato do portal (ex.: "Apelação Cível", "Recurso Inominado Cível").'),
+      competencias: z.array(z.string()).optional().describe('Filtra por competência, nome exato do portal (ex.: "TURMAS DAS CAMARAS CIVEIS", "TURMAS RECURSAIS", "CAMARAS DE DIREITO PÚBLICO").'),
+      orgaos_julgadores: z.array(z.string()).optional().describe('Filtra por órgão julgador, nome exato do portal (ex.: "SEC. 2ª TURMA RECURSAL", "1ª TURMA DA 2ª CÂMARA CÍVEL").'),
+      magistrados: z.array(z.string()).optional().describe("Filtra por relator(a)/juiz(a), nome exato em maiúsculas como no portal."),
+      contagens: z
+        .boolean()
+        .default(false)
+        .describe("Se true, inclui as contagens do portal para TODA a busca (não só a página): por ano, competência, órgão julgador, classe, assunto e relator. Dá a visão de conjunto e os nomes exatos para filtrar, sem paginar."),
       modo: z
         .enum(["completo", "resumo"])
         .default("completo")
@@ -125,8 +146,15 @@ server.registerTool(
         ordenacao: a.ordenacao,
         pagina: a.pagina,
         porPagina: a.resultados_por_pagina,
+        assuntos: a.assuntos,
+        classes: a.classes,
+        competencias: a.competencias,
+        orgaosJulgadores: a.orgaos_julgadores,
+        magistrados: a.magistrados,
       });
-      return { content: [{ type: "text", text: formatarBusca(r, a.tamanho_maximo_ementa, a.modo) }] };
+      let texto = formatarBusca(r, a.tamanho_maximo_ementa, a.modo);
+      if (a.contagens) texto += "\n\n" + formatarContagens(r.contagens);
+      return { content: [{ type: "text", text: texto }] };
     } catch (e) {
       return erro(e);
     }

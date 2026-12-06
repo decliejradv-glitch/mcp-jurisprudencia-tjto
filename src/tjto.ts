@@ -55,6 +55,12 @@ export interface FiltrosBusca {
   numeroProcesso?: string;
   somenteEmenta?: boolean;
   ordenacao?: Ordenacao;
+  /** Filtros do próprio portal (facetas), pelos nomes exatos que o portal usa. */
+  assuntos?: string[];
+  classes?: string[];
+  competencias?: string[];
+  orgaosJulgadores?: string[];
+  magistrados?: string[];
   pagina?: number;
   porPagina?: number;
 }
@@ -78,12 +84,65 @@ export interface Julgado {
   linkProcesso: string;
 }
 
+/** Contagens que o portal mostra ao lado da busca (facetas), por grupo. */
+export type Contagens = Record<string, { nome: string; quantidade: number }[]>;
+
+const NOMES_FACETAS: Record<string, string> = {
+  competencia: "Competência",
+  orgao_colegiado: "Órgão julgador",
+  classe: "Classe",
+  tipo_julgamento: "Tipo de julgamento",
+  assuntos: "Assunto",
+  magistrado: "Relator(a) / Juiz(a)",
+  data_julgamento: "Ano do julgamento",
+};
+
+/** Lê as facetas (filtros com contagem) da página de resultados. */
+export function lerContagens(html: string): Contagens {
+  const $ = cheerio.load(html);
+  const grupos: Record<string, Map<string, number>> = {};
+  const mesesVistos = new Set<string>();
+  $("input.opt_add_filter").each((_, el) => {
+    const nomeCampo = $(el).attr("name") ?? "";
+    const id = $(el).attr("id");
+    const rotulo = limpar((id ? $(`label[for="${id}"]`) : $(el).siblings("label")).first().text());
+    const qtd = rotulo.match(/\((\d[\d.]*)\)\s*$/);
+    if (!qtd) return;
+    const quantidade = Number(qtd[1].replace(/\./g, ""));
+    let grupo: string, nome: string;
+    const m = nomeCampo.match(/^fq_(\w+)\[(.*)\]$/);
+    if (m) [grupo, nome] = [m[1], m[2]];
+    else if (nomeCampo === "fq_data_julgamento") {
+      const ano = ($(el).attr("value") ?? "").match(/(\d{4})/)?.[1];
+      if (!ano) return;
+      [grupo, nome] = ["data_julgamento", ano];
+    } else return;
+    if (!NOMES_FACETAS[grupo]) return;
+    const mapa = (grupos[grupo] ??= new Map());
+    if (grupo === "data_julgamento") {
+      // O portal agrupa por mês; somamos por ano. Cada mês aparece duas vezes (duas ordenações).
+      const chaveMes = `${nome}|${$(el).attr("value")}`;
+      if (mesesVistos.has(chaveMes)) return;
+      mesesVistos.add(chaveMes);
+      mapa.set(nome, (mapa.get(nome) ?? 0) + quantidade);
+    } else if (!mapa.has(nome)) mapa.set(nome, quantidade);
+  });
+  const resultado: Contagens = {};
+  for (const [grupo, mapa] of Object.entries(grupos)) {
+    const lista = [...mapa.entries()].map(([nome, quantidade]) => ({ nome, quantidade }));
+    lista.sort((a, b) => (grupo === "data_julgamento" ? Number(b.nome) - Number(a.nome) : b.quantidade - a.quantidade));
+    resultado[NOMES_FACETAS[grupo]] = lista;
+  }
+  return resultado;
+}
+
 export interface ResultadoBusca {
   total: number | null;
   pagina: number;
   porPagina: number;
   julgados: Julgado[];
   linkConsulta: string;
+  contagens: Contagens;
   /** Tempo da consulta ao portal, em ms; ausente quando veio do cache. */
   tempoMs?: number;
 }
@@ -137,6 +196,16 @@ export function montarFormulario(f: FiltrosBusca): URLSearchParams {
     dat_jul_fim: dataFim,
   });
   if (f.somenteEmenta) form.set("soementa", "on");
+  const facetas: [string, string[] | undefined][] = [
+    ["assuntos", f.assuntos],
+    ["classe", f.classes],
+    ["competencia", f.competencias],
+    ["orgao_colegiado", f.orgaosJulgadores],
+    ["magistrado", f.magistrados],
+  ];
+  for (const [campo, valores] of facetas) {
+    for (const v of valores ?? []) if (v.trim()) form.append(`fq_${campo}[${v.trim()}]`, "on");
+  }
   return form;
 }
 
@@ -374,6 +443,7 @@ export class ClienteTJTO {
     }
     const resultado: ResultadoBusca = {
       ...lido,
+      contagens: lerContagens(html),
       pagina: Math.max(f.pagina ?? 1, 1),
       porPagina: Number(form.get("rows")),
       linkConsulta: `${BASE}/consulta.php?q=${encodeURIComponent(f.termo ?? "")}`,

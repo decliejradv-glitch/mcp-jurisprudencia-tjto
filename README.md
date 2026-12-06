@@ -28,11 +28,11 @@ O Claude usa três ferramentas:
 
 | Ferramenta | Para quê |
 |---|---|
-| `buscar_jurisprudencia_tjto` | Busca por termo, com filtros: tipo (acórdãos, decisões monocráticas, sentenças), instância (1º/2º grau), período de julgamento, número do processo, busca só na ementa, ordem e página. Devolve, numa única consulta, processo, classe, relator, competência, assunto, datas, a **citação oficial** publicada pelo portal, a ementa e links. |
+| `buscar_jurisprudencia_tjto` | Busca por termo, com filtros: tipo (acórdãos, decisões monocráticas, sentenças), instância, período de julgamento, número do processo, busca só na ementa, ordem, página e os **filtros do próprio portal** (assunto, classe, competência, órgão julgador, relator/juiz). Devolve, numa única consulta, processo, classe, relator ou juiz, competência, assunto, datas, a **citação oficial** publicada pelo portal, a ementa e links. Opcionalmente traz as **contagens** da busca inteira (por ano, órgão, classe, assunto e relator) e tem um **modo resumo** para varrer muitos resultados. |
 | `obter_ementa_tjto` | Ementa completa e citação oficial de um julgado, para quando a ementa da busca vier cortada. O conector nunca monta citações: só repassa as publicadas pelo portal. |
 | `obter_inteiro_teor_tjto` | Texto completo do julgado (relatório, voto, acórdão), em partes se for longo. |
 
-**Dicas de busca** (regras do próprio portal): espaço entre palavras significa "OU"; use `E` para exigir todas (`dano E moral E bancário`), `NÃO` para excluir e aspas para frase exata (`"plano de saúde"`).
+**Dicas de busca** (regras do próprio portal). A busca é por texto e não entende negação: "in re ipsa" também traz julgados que dizem que o dano não é in re ipsa. espaço entre palavras significa "OU"; use `E` para exigir todas (`dano E moral E bancário`), `NÃO` para excluir e aspas para frase exata (`"plano de saúde"`).
 
 ## Como instalar (Claude Desktop) — o jeito mais fácil
 

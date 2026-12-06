@@ -55,12 +55,21 @@ const t = await c.inteiroTeor(primeiro.id);
 console.log(`\nInteiro teor: ${t.length} caracteres. Início: ${t.slice(0, 200)}...`);
 
 await pausa(30);
-// Filtros (4ª e última consulta, para não acionar o bloqueio do portal): sentenças de
-// 1º grau, busca pelo número do processo não é feita aqui (conferida em 05/12/2026: funciona).
-const filtrada = await c.buscar({ termo, tipo: "sentencas", instancia: "1", dataInicio: "01/01/2025", dataFim: "30/06/2025", ordenacao: "recentes", porPagina: 3 });
-console.log(`\nFiltro (sentenças, 1º grau, 1º sem. 2025): total ${filtrada.total}`);
-for (const j of filtrada.julgados) console.log(`- ${j.processo} | ${j.classe} | ${j.dataJulgamento} | ${j.competencia}`);
-const foraDoPeriodo = filtrada.julgados.filter((j) => !/\/2025$/.test(j.dataJulgamento));
-if (foraDoPeriodo.length) console.warn("ATENÇÃO: há resultados fora do período pedido.");
+// Filtro do portal + contagens (4ª e última consulta, para não acionar o bloqueio).
+const filtrada = await c.buscar({ termo, competencias: ["TURMAS RECURSAIS"], porPagina: 5 });
+console.log(`\nFiltro competência = TURMAS RECURSAIS: total ${filtrada.total}`);
+for (const j of filtrada.julgados) console.log(`- ${j.processo} | ${j.classe} | ${j.competencia} | ${j.relator}`);
+if (filtrada.julgados.some((j) => j.competencia !== "TURMAS RECURSAIS")) {
+  console.error("FALHOU: o filtro de competência não foi aplicado.");
+  process.exit(1);
+}
+if (filtrada.julgados.some((j) => !j.relator)) console.warn("ATENÇÃO: resultado sem relator/juiz.");
+const grupos = Object.keys(filtrada.contagens);
+console.log(`Contagens: ${grupos.map((g) => `${g} (${filtrada.contagens[g].length})`).join(", ")}`);
+console.log(`Anos: ${(filtrada.contagens["Ano do julgamento"] ?? []).map((x) => `${x.nome}:${x.quantidade}`).join(" ")}`);
+if (grupos.length < 3) {
+  console.error("FALHOU: o portal não trouxe as contagens esperadas.");
+  process.exit(1);
+}
 console.log("\nOK: busca, ementa, inteiro teor e filtros funcionaram.");
 
