@@ -1,66 +1,33 @@
-// Teste com o portal de verdade: faz 1 busca, lê 1 ementa e 1 inteiro teor.
-// Uso: npm run teste-real            (ou: npm run teste-real -- "termo da busca")
-// Salva a página de resultados em test/fixtures/real-resultados.html para conferência.
-import { writeFileSync } from "node:fs";
-import { ClienteTJTO, montarFormulario, lerResultados, BASE } from "../dist/tjto.js";
-
-const termo = process.argv[2] ?? "dano moral E negativação";
-console.log(`Buscando "${termo}" no portal do TJTO...`);
-
-const form = montarFormulario({ termo, porPagina: 5 });
-const resp = await fetch(`${BASE}/consulta.php`, {
-  method: "POST",
-  body: form.toString(),
-  headers: {
-    "Content-Type": "application/x-www-form-urlencoded; charset=UTF-8",
-    "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/139.0.0.0 Safari/537.36",
-    "Accept-Language": "pt-BR,pt;q=0.9",
-  },
+// DIAGNÓSTICO TEMPORÁRIO: filtros e contagens que o portal oferece.
+import * as cheerio from "cheerio";
+import { montarFormulario, BASE } from "../dist/tjto.js";
+const UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/139.0.0.0 Safari/537.36";
+const form = montarFormulario({ termo: "atraso E voo E dano", porPagina: 1 });
+const r = await fetch(`${BASE}/consulta.php`, { method: "POST", body: form.toString(), headers: { "User-Agent": UA, "Content-Type": "application/x-www-form-urlencoded; charset=UTF-8" } });
+const html = await r.text();
+console.log("HTTP", r.status, html.length);
+const $ = cheerio.load(html);
+const nomes = new Map();
+$("input, select, textarea").each((_, el) => {
+  const n = $(el).attr("name") ?? $(el).attr("id") ?? "(sem nome)";
+  const tipo = el.tagName + ":" + ($(el).attr("type") ?? "");
+  const k = `${n} [${tipo}]`;
+  const v = $(el).attr("value") ?? $(el).find("option").map((_, o) => $(o).attr("value")).get().slice(0, 8).join("|");
+  if (!nomes.has(k)) nomes.set(k, { qtd: 0, ex: [] });
+  const x = nomes.get(k); x.qtd++; if (x.ex.length < 4) x.ex.push(String(v).slice(0, 80));
 });
-console.log(`HTTP ${resp.status} ${resp.headers.get("content-type")}`);
-const buf = Buffer.from(await resp.arrayBuffer());
-writeFileSync(new URL("../test/fixtures/real-resultados.html", import.meta.url), buf);
-const lido = lerResultados(buf.toString(/iso-8859-1/i.test(resp.headers.get("content-type") ?? "") ? "latin1" : "utf8"));
-if (!lido) {
-  console.error("FALHOU: a página não foi reconhecida como lista de resultados. Veja test/fixtures/real-resultados.html");
-  process.exit(1);
-}
-console.log(`Total: ${lido.total}; nesta página: ${lido.julgados.length}`);
-for (const j of lido.julgados) console.log(`- ${j.processo} | ${j.classe} | ${j.relator} | ${j.dataJulgamento} | id ${j.id}\n  citação: ${j.citacaoOficial || "(sem citação)"}`);
-const comCitacao = lido.julgados.filter((j) => j.citacaoOficial).length;
-console.log(`Citações oficiais vindas na própria busca: ${comCitacao} de ${lido.julgados.length}`);
-if (comCitacao === 0) {
-  console.error("FALHOU: nenhuma citação oficial encontrada na página de resultados.");
-  process.exit(1);
-}
-const primeiro = lido.julgados[0];
-console.log("\nCampos do 1º resultado:", JSON.stringify({ ...primeiro, ementa: primeiro?.ementa.slice(0, 150) }, null, 1));
-console.log("Tamanho das ementas na lista:", lido.julgados.map((j) => j.ementa.length).join(", "));
-if (!primeiro?.id) {
-  console.error("FALHOU: nenhum julgado com id.");
-  process.exit(1);
-}
-const c = new ClienteTJTO(fetch, 100);
-const pausa = (s) => new Promise((r) => setTimeout(r, s * 1000));
-const e = await c.ementa(primeiro.id);
-console.log(`\nEmenta (${e.ementa.length} caracteres): ${e.ementa.slice(0, 300)}...`);
-console.log(`Citação (ementa.php): ${e.citacao}`);
-const igual = e.citacao.replace(/\s+/g, " ") === primeiro.citacaoOficial.replace(/\s+/g, " ");
-console.log(`Citação da busca = citação da ementa.php? ${igual ? "SIM" : "NÃO"}`);
-if (!igual) {
-  console.error("FALHOU: a citação da busca difere da citação da ementa.php.");
-  process.exit(1);
-}
-const t = await c.inteiroTeor(primeiro.id);
-console.log(`\nInteiro teor: ${t.length} caracteres. Início: ${t.slice(0, 200)}...`);
-
-await pausa(30);
-// Filtros (4ª e última consulta, para não acionar o bloqueio do portal): sentenças de
-// 1º grau, busca pelo número do processo não é feita aqui (conferida em 05/12/2026: funciona).
-const filtrada = await c.buscar({ termo, tipo: "sentencas", instancia: "1", dataInicio: "01/01/2025", dataFim: "30/06/2025", ordenacao: "recentes", porPagina: 3 });
-console.log(`\nFiltro (sentenças, 1º grau, 1º sem. 2025): total ${filtrada.total}`);
-for (const j of filtrada.julgados) console.log(`- ${j.processo} | ${j.classe} | ${j.dataJulgamento} | ${j.competencia}`);
-const foraDoPeriodo = filtrada.julgados.filter((j) => !/\/2025$/.test(j.dataJulgamento));
-if (foraDoPeriodo.length) console.warn("ATENÇÃO: há resultados fora do período pedido.");
-console.log("\nOK: busca, ementa, inteiro teor e filtros funcionaram.");
-
+for (const [k, v] of nomes) console.log(`CAMPO ${k} x${v.qtd}: ${v.ex.join(" ; ")}`);
+// blocos que parecem facetas (com contagem entre parênteses)
+const facetas = new Set();
+$("[class*=facet], [id*=facet], [class*=filtro], [id*=filtro], .accordion-item, .card-header").each((_, el) => {
+  facetas.add(($(el).attr("id") ?? "") + " ." + ($(el).attr("class") ?? "") + " :: " + $(el).text().replace(/\s+/g, " ").slice(0, 200));
+});
+console.log("FACETAS:\n" + [...facetas].slice(0, 40).join("\n"));
+const i = html.indexOf("panel-document");
+console.log("HTML antes dos resultados (resumo):", html.slice(0, i).replace(/\s+/g, " ").replace(/<option[^>]*>[^<]*<\/option>/g, "").slice(0, 6000));
+await new Promise((r) => setTimeout(r, 6000));
+const js = await (await fetch(`${BASE}/js/jurisprudencia.js`, { headers: { "User-Agent": UA } })).text();
+console.log("JS tamanho", js.length);
+for (const m of js.matchAll(/["'`]([a-z_]{3,40})["'`]\s*[:,)]/g)) {}
+const linhas = js.split("\n").filter((l) => /facet|filtro|competencia|assunto|classe|relator|orgao|append\(|serialize|\.val\(|name=/i.test(l));
+console.log("JS LINHAS RELEVANTES:\n" + linhas.map((l) => l.trim().slice(0, 220)).slice(0, 120).join("\n"));
