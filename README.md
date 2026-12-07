@@ -116,6 +116,7 @@ npm run pacote      # gera o instalador mcp-jurisprudencia-tjto.mcpb
 
 ## Roteiro
 
+- **Próxima atualização: limite de consultas atingido em sequência.** Em uso real (07/12/2026), duas chamadas seguidas com um `id` (leitura de ementa ou verificação de citação) receberam, com 1 segundo de diferença, o aviso do limite de 4 consultas a cada 2 minutos ("Tente de novo em 79 segundos" e depois "em 78 segundos"). O limite protegeu contra o bloqueio do portal, como previsto, mas o Claude chamou de novo logo após o primeiro aviso, contra a regra (h). A investigar: (1) reforçar a regra de não insistir após o aviso; (2) leitura ou verificação de vários julgados numa só chamada, para gastar menos consultas; (3) se a espera couber no prazo da chamada, esperar em vez de recusar.
 - **Próxima atualização: conferência das citações antes de entregar.** Em testes reais (06 e 07/12/2026), o Claude copiou a data ou o horário de uma citação oficial do julgado vizinho na lista (ex.: "julgado em 24/07/2024" no lugar de "14/08/2024"). O conector entrega a citação certa; o erro é na cópia. Plano: o Claude confere cada citação da resposta contra a oficial antes de entregar (`verificar_citacao_tjto` aceitando vários itens de uma vez, sem nova consulta ao portal para julgados da busca recente) e, se achar erro, corrige no próprio lugar, sem deixar a versão errada.
 - Fixtures offline com respostas reais salvas do portal, renovadas pelo teste semanal.
 - Avaliar campos extras do JSON de `ementa.php` para a ficha.
