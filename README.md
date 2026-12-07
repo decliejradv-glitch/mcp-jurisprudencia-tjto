@@ -116,6 +116,7 @@ npm run pacote      # gera o instalador mcp-jurisprudencia-tjto.mcpb
 
 ## Roteiro
 
+- **Próxima atualização: conferência das citações antes de entregar.** Em testes reais (06 e 07/12/2026), o Claude copiou a data ou o horário de uma citação oficial do julgado vizinho na lista (ex.: "julgado em 24/07/2024" no lugar de "14/08/2024"). O conector entrega a citação certa; o erro é na cópia. Plano: o Claude confere cada citação da resposta contra a oficial antes de entregar (`verificar_citacao_tjto` aceitando vários itens de uma vez, sem nova consulta ao portal para julgados da busca recente) e, se achar erro, corrige no próprio lugar, sem deixar a versão errada.
 - Fixtures offline com respostas reais salvas do portal, renovadas pelo teste semanal.
 - Avaliar campos extras do JSON de `ementa.php` para a ficha.
 - Acompanhar o bloqueio do portal e recalibrar o limite de consultas, se mudar.
